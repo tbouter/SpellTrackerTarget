@@ -8,19 +8,31 @@ local BACKDROP_TEMPLATE = BackdropTemplateMixin and "BackdropTemplate" or nil
 local optionsFrame
 local widgets = {}
 
-local DIALOG_BACKDROP = {
-    bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
-    edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-    tile = true, tileSize = 32, edgeSize = 32,
-    insets = { left = 11, right = 12, top = 12, bottom = 11 },
-}
+local MEDIA = "Interface\\AddOns\\SpellTrackerTarget\\Media\\"
+local SERIF = "Fonts\\FRIZQT__.TTF"
+local WHITE = "Interface\\Buttons\\WHITE8X8"
 
-local SLIDER_BACKDROP = {
-    bgFile = "Interface\\Buttons\\UI-SliderBar-Background",
-    edgeFile = "Interface\\Buttons\\UI-SliderBar-Border",
-    tile = true, tileSize = 8, edgeSize = 8,
-    insets = { left = 3, right = 3, top = 6, bottom = 6 },
+-- WoW Forever look: flat dark charcoal panel, thin silver-gray border.
+local WINDOW_BACKDROP = {
+    bgFile = WHITE,
+    edgeFile = WHITE,
+    edgeSize = 1,
+    insets = { left = 1, right = 1, top = 1, bottom = 1 },
 }
+local THIN_BACKDROP = {
+    bgFile = WHITE,
+    edgeFile = WHITE,
+    edgeSize = 1,
+}
+local WINDOW_ALPHA = 0.92
+
+local function SetFontSafe(fs, size, flags)
+    if not fs or not fs.SetFont then return end
+    fs:SetFont(SERIF, size, flags or "")
+    if not fs:GetFont() and STANDARD_TEXT_FONT then
+        fs:SetFont(STANDARD_TEXT_FONT, size, flags or "")
+    end
+end
 
 local function PlayClick()
     if PlaySound and SOUNDKIT and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON then
@@ -43,9 +55,11 @@ local function Header(parent, text, x, y, width)
     local fs = parent:CreateFontString(nil, "ARTWORK", "GameFontNormal")
     fs:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
     fs:SetText(text)
+    SetFontSafe(fs, 14, "")
+    fs:SetTextColor(1, 0.82, 0)
 
     local line = parent:CreateTexture(nil, "ARTWORK")
-    line:SetColorTexture(1, 0.82, 0, 0.25)
+    line:SetColorTexture(0.55, 0.42, 0.08, 0.7)
     line:SetHeight(1)
     line:SetPoint("LEFT", fs, "RIGHT", 8, 0)
     line:SetPoint("RIGHT", parent, "TOPLEFT", x + width, y - 7)
@@ -57,11 +71,17 @@ local WIDGET_W = 150
 local function Slider(parent, label, x, y, minV, maxV, step, key)
     local s = CreateFrame("Slider", nil, parent, BACKDROP_TEMPLATE)
     s:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
-    s:SetSize(WIDGET_W, 17)
+    s:SetSize(WIDGET_W, 8)
     s:SetOrientation("HORIZONTAL")
-    s:SetHitRectInsets(0, 0, -6, -6)
-    s:SetBackdrop(SLIDER_BACKDROP)
-    s:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
+    s:SetHitRectInsets(0, 0, -8, -8)
+    if s.SetBackdrop then
+        s:SetBackdrop(THIN_BACKDROP)
+        s:SetBackdropColor(0.10, 0.10, 0.12, 1)
+        s:SetBackdropBorderColor(0.25, 0.26, 0.29, 1)
+    end
+    s:SetThumbTexture(MEDIA .. "SliderThumb")
+    local thumb = s.GetThumbTexture and s:GetThumbTexture()
+    if thumb then thumb:SetSize(10, 18) end
     s:SetMinMaxValues(minV, maxV)
     s:SetValueStep(step)
     if s.SetObeyStepOnDrag then s:SetObeyStepOnDrag(true) end
@@ -72,7 +92,8 @@ local function Slider(parent, label, x, y, minV, maxV, step, key)
     s.label:SetText(label)
 
     s.value = s:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-    s.value:SetPoint("BOTTOMRIGHT", s, "TOPRIGHT", 0, 3)
+    s.value:SetPoint("BOTTOMRIGHT", s, "TOPRIGHT", 0, 5)
+    s.value:SetTextColor(1, 1, 1)
 
     s.low = s:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
     s.low:SetPoint("TOPLEFT", s, "BOTTOMLEFT", 2, 2)
@@ -107,14 +128,36 @@ end
 
 -- getter: optional function that returns the checked state.
 local function Check(parent, label, x, y, key, onChange, getter)
-    local cb = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
-    cb:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
-    cb:SetSize(26, 26)
-    if cb.Text then cb.Text:SetText("") end
-    if cb.text then cb.text:SetText("") end
+    -- Dark square checkbox with a gold check mark.
+    local cb = CreateFrame("CheckButton", nil, parent, BACKDROP_TEMPLATE)
+    cb:SetPoint("TOPLEFT", parent, "TOPLEFT", x + 2, y - 3)
+    cb:SetSize(18, 18)
+    if cb.SetBackdrop then
+        cb:SetBackdrop(THIN_BACKDROP)
+        cb:SetBackdropColor(0.05, 0.05, 0.06, 0.95)
+        cb:SetBackdropBorderColor(0.55, 0.57, 0.60, 1)
+    end
+    cb:SetHighlightTexture(WHITE, "ADD")
+    local hl = cb.GetHighlightTexture and cb:GetHighlightTexture()
+    if hl and hl.SetVertexColor then hl:SetVertexColor(1, 1, 1, 0.12) end
+    local mark = cb:CreateTexture(nil, "OVERLAY")
+    mark:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
+    mark:SetVertexColor(1, 0.82, 0)
+    mark:SetPoint("CENTER", cb, "CENTER", 1, 0)
+    mark:SetSize(24, 24)
+    cb.mark = mark
+    local function UpdateMark(self)
+        self.mark:SetShown(self:GetChecked() and true or false)
+    end
+    cb:HookScript("OnClick", UpdateMark)
+    local setChecked = cb.SetChecked
+    cb.SetChecked = function(self, v)
+        setChecked(self, v)
+        UpdateMark(self)
+    end
 
     cb.label = cb:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-    cb.label:SetPoint("LEFT", cb, "RIGHT", 2, 1)
+    cb.label:SetPoint("LEFT", cb, "RIGHT", 6, 0)
     cb.label:SetText(label)
     cb:SetHitRectInsets(0, -(cb.label:GetStringWidth() + 4), 0, 0)
 
@@ -142,19 +185,31 @@ end
 local function PageButton(parent, dir)
     local b = CreateFrame("Button", nil, parent)
     b:SetSize(26, 26)
-    local base = "Interface\\Buttons\\UI-SpellbookIcon-" .. dir .. "Page-"
-    b:SetNormalTexture(base .. "Up")
-    b:SetPushedTexture(base .. "Down")
-    b:SetDisabledTexture(base .. "Disabled")
-    b:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+    b:SetSize(20, 22)
+    local fs = b:CreateFontString(nil, "OVERLAY")
+    SetFontSafe(fs, 16, "OUTLINE")
+    fs:SetPoint("CENTER", b, "CENTER", 0, 0)
+    fs:SetText(dir == "Prev" and "<" or ">")
+    fs:SetTextColor(0.85, 0.86, 0.88)
+    b.text = fs
+    b:SetHighlightTexture(WHITE, "ADD")
+    local hl = b.GetHighlightTexture and b:GetHighlightTexture()
+    if hl and hl.SetVertexColor then hl:SetVertexColor(1, 0.82, 0, 0.15) end
+    b:SetScript("OnMouseDown", function(self) self.text:SetTextColor(1, 0.82, 0) end)
+    b:SetScript("OnMouseUp", function(self) self.text:SetTextColor(0.85, 0.86, 0.88) end)
     return b
 end
 
 -- Arrow picker: < value >. list entries have .name and the value in valueField.
 local function Picker(parent, label, x, y, list, key, valueField, showFont)
-    local holder = CreateFrame("Frame", nil, parent)
+    local holder = CreateFrame("Frame", nil, parent, BACKDROP_TEMPLATE)
     holder:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
-    holder:SetSize(WIDGET_W, 26)
+    holder:SetSize(WIDGET_W, 22)
+    if holder.SetBackdrop then
+        holder:SetBackdrop(THIN_BACKDROP)
+        holder:SetBackdropColor(0.06, 0.06, 0.07, 0.95)
+        holder:SetBackdropBorderColor(0.30, 0.31, 0.34, 1)
+    end
 
     holder.label = holder:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
     holder.label:SetPoint("BOTTOMLEFT", holder, "TOPLEFT", 0, 1)
@@ -168,6 +223,7 @@ local function Picker(parent, label, x, y, list, key, valueField, showFont)
     holder.text = holder:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
     holder.text:SetPoint("LEFT", holder.prev, "RIGHT", 2, 0)
     holder.text:SetPoint("RIGHT", holder.next, "LEFT", -2, 0)
+    holder.text:SetTextColor(1, 0.82, 0)
 
     local function Index()
         for i, e in ipairs(list) do
@@ -190,6 +246,7 @@ local function Picker(parent, label, x, y, list, key, valueField, showFont)
     function holder:Refresh()
         local e = list[Index()]
         self.text:SetFontObject(GameFontHighlight)
+        self.text:SetTextColor(1, 0.82, 0)
         if showFont then
             self.text:SetFont(e[valueField], 13, "")
             if not self.text:GetFont() then
@@ -238,11 +295,11 @@ local function ColorSwatch(parent, label, x, y, key)
 
     b.border = b:CreateTexture(nil, "BACKGROUND")
     b.border:SetAllPoints(b)
-    b.border:SetColorTexture(0.8, 0.8, 0.8, 1)
+    b.border:SetColorTexture(1, 1, 1, 1)
 
     b.swatch = b:CreateTexture(nil, "ARTWORK")
-    b.swatch:SetPoint("TOPLEFT", b, "TOPLEFT", 2, -2)
-    b.swatch:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -2, 2)
+    b.swatch:SetPoint("TOPLEFT", b, "TOPLEFT", 1, -1)
+    b.swatch:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -1, 1)
 
     b.label = b:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
     b.label:SetPoint("LEFT", b, "RIGHT", 6, 0)
@@ -271,6 +328,19 @@ local function PanelButton(parent, text, width)
     local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
     b:SetSize(width or 92, 22)
     b:SetText(text)
+    -- Crimson button with a thin gold border.
+    local edge = CreateFrame("Frame", nil, b, BACKDROP_TEMPLATE)
+    edge:SetPoint("TOPLEFT", b, "TOPLEFT", 2, -2)
+    edge:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -2, 2)
+    edge:SetFrameLevel(b:GetFrameLevel() + 2)
+    if edge.SetBackdrop then
+        edge:SetBackdrop({ edgeFile = WHITE, edgeSize = 1 })
+        edge:SetBackdropBorderColor(0.83, 0.66, 0.26, 0.9)
+    end
+    if edge.EnableMouse then edge:EnableMouse(false) end
+    b.goldEdge = edge
+    local fs = b.GetFontString and b:GetFontString()
+    if fs and fs.SetTextColor then fs:SetTextColor(1, 0.82, 0) end
     return b
 end
 
@@ -280,9 +350,9 @@ end
 -- column goes under the left one (the narrower AddOns tab).
 ---------------------------------------------------------------------------
 
-local SUB = 168          -- distance between the two sub-columns of a column
-local COL_W = 330        -- one column, for header lines
-local RIGHT_X = 352      -- where the right column starts when side by side
+local SUB = 196          -- distance between the two sub-columns of a column
+local COL_W = 392        -- one column, for header lines
+local RIGHT_X = 404      -- where the right column starts when side by side
 local LEFT_H = 376       -- height of the left column when stacked
 
 -- A scroll frame with Blizzard's classic scroll bar. The bar only shows
@@ -446,7 +516,11 @@ local function Build()
     f:SetFrameStrata("DIALOG")
     f:SetToplevel(true)
     f:SetClampedToScreen(true)
-    f:SetBackdrop(DIALOG_BACKDROP)
+    if f.SetBackdrop then
+        f:SetBackdrop(WINDOW_BACKDROP)
+        f:SetBackdropColor(0.039, 0.043, 0.055, WINDOW_ALPHA)
+        f:SetBackdropBorderColor(0.54, 0.56, 0.60, 1)
+    end
     f:EnableMouse(true)
     f:SetMovable(true)
     f:RegisterForDrag("LeftButton")
@@ -454,18 +528,36 @@ local function Build()
     f:SetScript("OnDragStop", f.StopMovingOrSizing)
     f:Hide()
 
-    -- Gold header like the old Blizzard dialogs
-    f.header = f:CreateTexture(nil, "ARTWORK")
-    f.header:SetTexture("Interface\\DialogFrame\\UI-DialogBox-Header")
-    f.header:SetSize(300, 64)
-    f.header:SetPoint("TOP", f, "TOP", 0, 12)
+    -- Centered title tab overlapping the top edge, gold serif with a thin gold border.
+    local tab = CreateFrame("Frame", nil, f, BACKDROP_TEMPLATE)
+    tab:SetSize(230, 30)
+    tab:SetPoint("CENTER", f, "TOP", 0, 0)
+    tab:SetFrameLevel(f:GetFrameLevel() + 10)
+    if tab.SetBackdrop then
+        tab:SetBackdrop(WINDOW_BACKDROP)
+        tab:SetBackdropColor(0.05, 0.05, 0.06, 1)
+        tab:SetBackdropBorderColor(0.72, 0.57, 0.22, 1)
+    end
+    f.header = tab
 
-    f.title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    f.title:SetPoint("TOP", f.header, "TOP", 0, -14)
+    f.title = tab:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    f.title:SetPoint("CENTER", tab, "CENTER", 0, 0)
+    SetFontSafe(f.title, 15, "")
+    f.title:SetTextColor(1, 0.82, 0)
     f.title:SetText("Spell Tracker Target")
 
-    f.close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
-    f.close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -6)
+    -- Round crimson close button with a gold rim.
+    local close = CreateFrame("Button", nil, f)
+    close:SetSize(24, 24)
+    close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -8, -8)
+    close:SetFrameLevel(f:GetFrameLevel() + 10)
+    close:SetNormalTexture(MEDIA .. "CloseButton")
+    close:SetPushedTexture(MEDIA .. "CloseButton")
+    close:SetHighlightTexture(MEDIA .. "CloseButton", "ADD")
+    local ch = close.GetHighlightTexture and close:GetHighlightTexture()
+    if ch and ch.SetAlpha then ch:SetAlpha(0.25) end
+    close:SetScript("OnClick", function() f:Hide() end)
+    f.close = close
 
     local _, content = MakeScroll(f, "SpellTrackerTargetOptionsScroll", 12, -WINDOW_TOP, -SCROLL_RIGHT, WINDOW_BOTTOM)
     local w, h = BuildContent(content, -10, f, true)

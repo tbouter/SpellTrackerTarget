@@ -33,7 +33,10 @@ ns.FONTS = {
     { name = "Skurri",        path = "Fonts\\SKURRI.TTF" },
 }
 
+local GRADIENT_TEXTURE = "Interface\\AddOns\\SpellTrackerTarget\\Media\\BarGradient"
+
 ns.TEXTURES = {
+    { name = "Forever", path = GRADIENT_TEXTURE },
     { name = "Classic", path = "Interface\\TargetingFrame\\UI-StatusBar" },
     { name = "Smooth",  path = "Interface\\RaidFrame\\Raid-Bar-Hp-Fill" },
     { name = "Glossy",  path = "Interface\\PaperDollInfoFrame\\UI-Character-Skills-Bar" },
@@ -50,13 +53,14 @@ ns.defaults = {
     barHeight = 18,
     barSpacing = 2,
     maxBars = 10,
-    texture = "Interface\\TargetingFrame\\UI-StatusBar",
+    texture = GRADIENT_TEXTURE,
     sort = "longest",
     font = "Fonts\\FRIZQT__.TTF",
     fontSize = 11,
     outline = true,
-    color = { r = 0.20, g = 0.55, b = 1.00 },
-    hawkColor = { r = 0.85, g = 0.63, b = 0.17 },
+    -- WoW Forever look: bright sky-cyan debuffs, golden-yellow hawks.
+    color = { r = 0.26, g = 0.71, b = 0.96 },
+    hawkColor = { r = 0.96, g = 0.84, b = 0.23 },
     onlyMine = true,
     trackHawk = true,
     showIcons = true,
@@ -78,12 +82,20 @@ ns.defaults = {
 }
 
 -- Keys that are not settings and survive a reset.
-local KEEP_ON_RESET = { layoutVersion = true, savedBlizzDebuffs = true, debugLog = true }
+local KEEP_ON_RESET = { layoutVersion = true, styleVersion = true, savedBlizzDebuffs = true, debugLog = true }
 -- Old keys from earlier versions.
 local OLD_KEYS = { "learned", "colorByType", "hideWhenEmpty", "showTitle", "showBuffs", "hawkIDs",
     "refreshGlow", "glowSeconds" }
 -- Bump to apply new defaults once to old saved settings.
 local LAYOUT_VERSION = 4
+-- 4.8.0 color restyle, tracked separately so layoutVersion keeps its meaning.
+local STYLE_VERSION = 1
+local OLD_COLOR = { r = 0.20, g = 0.55, b = 1.00 }
+local OLD_HAWK = { r = 0.85, g = 0.63, b = 0.17 }
+
+local function IsColor(c, o)
+    return type(c) == "table" and c.r == o.r and c.g == o.g and c.b == o.b
+end
 
 local function CopyDefaults(src, dst)
     for k, v in pairs(src) do
@@ -127,9 +139,9 @@ local function FormatTime(t)
     elseif t >= 60 then
         return format("%dm", math.ceil(t / 60))
     elseif t >= 10 then
-        return format("%d", math.ceil(t))
+        return format("%d s", math.ceil(t))
     end
-    return format("%.1f", t)
+    return format("%.1f s", t)
 end
 ns.FormatTime = FormatTime
 
@@ -142,9 +154,14 @@ end
 ---------------------------------------------------------------------------
 
 local FALLBACK_FONT = "Fonts\\FRIZQT__.TTF"
+-- Thin 1 px border (crisp silver/dark edge) instead of the chunky tooltip border.
 local BAR_BORDER = {
-    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-    edgeSize = 8,
+    edgeFile = "Interface\\Buttons\\WHITE8X8",
+    edgeSize = 1,
+}
+local ICON_BORDER = {
+    edgeFile = "Interface\\Buttons\\WHITE8X8",
+    edgeSize = 1,
 }
 
 function ns:SetFont(fs, size)
@@ -176,6 +193,15 @@ function ns:CreateParts(holder, isReal, isHawk)
     p.icon = holder:CreateTexture(nil, "ARTWORK")
     p.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
 
+    -- Thin dark border around the square spell icon.
+    p.iconBorder = CreateFrame("Frame", nil, holder, BACKDROP_TEMPLATE)
+    if p.iconBorder.SetBackdrop then
+        p.iconBorder:SetBackdrop(ICON_BORDER)
+        p.iconBorder:SetBackdropBorderColor(0.02, 0.03, 0.04, 1)
+    end
+    p.iconBorder:SetPoint("TOPLEFT", p.icon, "TOPLEFT", -1, 1)
+    p.iconBorder:SetPoint("BOTTOMRIGHT", p.icon, "BOTTOMRIGHT", 1, -1)
+
     -- Clock sweep over the icon (icon mode).
     p.cooldown = CreateFrame("Cooldown", nil, holder, "CooldownFrameTemplate")
     p.cooldown:SetAllPoints(p.icon)
@@ -191,8 +217,8 @@ function ns:CreateParts(holder, isReal, isHawk)
     p.bg:SetAllPoints(p.status)
 
     p.border = CreateFrame("Frame", nil, p.status, BACKDROP_TEMPLATE)
-    p.border:SetPoint("TOPLEFT", p.status, "TOPLEFT", -2, 2)
-    p.border:SetPoint("BOTTOMRIGHT", p.status, "BOTTOMRIGHT", 2, -2)
+    p.border:SetPoint("TOPLEFT", p.status, "TOPLEFT", -1, 1)
+    p.border:SetPoint("BOTTOMRIGHT", p.status, "BOTTOMRIGHT", 1, -1)
 
     p.spark = p.border:CreateTexture(nil, "OVERLAY")
     p.spark:SetTexture("Interface\\CastingBar\\UI-CastingBar-Spark")
@@ -206,6 +232,7 @@ function ns:CreateParts(holder, isReal, isHawk)
     p.count = p.textFrame:CreateFontString(nil, "OVERLAY")
     if p.name.SetWordWrap then p.name:SetWordWrap(false) end
 
+    self:WatchCountText(p)
     self:StyleParts(p) -- sets fonts before any text is set
     return p
 end
@@ -221,6 +248,53 @@ local function AnchorSpark(p)
     end
 end
 
+-- Stack count right after the spell name (bar mode). The name fontstring is
+-- anchored on both sides, so its right edge is not the end of the text: use
+-- the text width when the game lets us read it.
+function ns:PlaceInlineCount(p)
+    if not p or not p.count or not p.name then return end
+    if self.db and self.db.iconMode then return end
+    local w
+    local get = p.name.GetUnboundedStringWidth or p.name.GetStringWidth
+    if get then
+        local ok, width = pcall(get, p.name)
+        if ok and not IsSecret(width) and type(width) == "number" then w = width end
+    end
+    p.count:ClearAllPoints()
+    if w then
+        p.count:SetPoint("LEFT", p.name, "LEFT", w + 4, 0)
+    elseif p.time then
+        -- Width hidden: keep the count just left of the timer.
+        p.count:SetPoint("RIGHT", p.time, "LEFT", -4, 0)
+    else
+        p.count:SetPoint("LEFT", p.name, "LEFT", 0, 0)
+    end
+end
+
+-- Show a plain stack count as "(2)". Secret or already formatted text is left alone.
+local function ParenthesizeCount(fs, text)
+    if fs.sttCount or type(text) ~= "string" or IsSecret(text) then return end
+    if text:match("^%d+$") and text ~= "0" and text ~= "1" then
+        fs.sttCount = true
+        pcall(fs.SetText, fs, "(" .. text .. ")")
+        fs.sttCount = false
+    end
+end
+
+function ns:WatchCountText(p)
+    if p.countWatch or not hooksecurefunc or not p.count then return end
+    p.countWatch = true
+    pcall(hooksecurefunc, p.count, "SetText", function(fs, text)
+        ParenthesizeCount(fs, text)
+        if not (ns.db and ns.db.iconMode) then pcall(ns.PlaceInlineCount, ns, p) end
+    end)
+    if p.name then
+        pcall(hooksecurefunc, p.name, "SetText", function()
+            if not (ns.db and ns.db.iconMode) then pcall(ns.PlaceInlineCount, ns, p) end
+        end)
+    end
+end
+
 function ns:StyleParts(p)
     local db = self.db
     local w, h = db.barWidth, db.barHeight
@@ -231,6 +305,7 @@ function ns:StyleParts(p)
     local base = p.holder:GetFrameLevel()
     p.status:SetFrameLevel(base + 1)
     p.border:SetFrameLevel(base + 2)
+    p.iconBorder:SetFrameLevel(base + 2)
     p.cooldown:SetFrameLevel(base + 3)
     p.textFrame:SetFrameLevel(base + 4)
 
@@ -243,6 +318,7 @@ function ns:StyleParts(p)
     if iconMode then
         local size = db.iconSize
         p.holder:SetSize(size, size)
+        p.iconBorder:Hide()
         p.icon:SetAllPoints(p.holder)
         p.icon:SetAlpha(1)
         p.status:SetPoint("LEFT", p.holder, "LEFT", 0, 0)
@@ -261,10 +337,12 @@ function ns:StyleParts(p)
         if db.showIcons then
             p.icon:SetSize(h, h)
             p.icon:SetAlpha(1)
+            p.iconBorder:Show()
             p.status:SetPoint("LEFT", p.icon, "RIGHT", 2, 0)
         else
             p.icon:SetSize(1, h)
             p.icon:SetAlpha(0)
+            p.iconBorder:Hide()
             p.status:SetPoint("LEFT", p.holder, "LEFT", 0, 0)
         end
         p.status:SetSize(w, h)
@@ -276,28 +354,39 @@ function ns:StyleParts(p)
         p.name:SetPoint("RIGHT", p.status, "RIGHT", -36, 0)
         p.name:SetJustifyH("LEFT")
         p.name:SetAlpha(1)
-        p.count:SetPoint("BOTTOMRIGHT", p.icon, "BOTTOMRIGHT", 1, 0)
-        p.count:SetAlpha(db.showIcons and 1 or 0)
+        -- Stack count inline after the spell name, in yellow: "Serpent Sting (2)".
+        self:PlaceInlineCount(p)
+        p.count:SetAlpha(1)
     end
-    p.count:SetJustifyH("RIGHT")
+    if iconMode then
+        p.count:SetJustifyH("RIGHT")
+        p.count:SetTextColor(1, 1, 1)
+    else
+        p.count:SetJustifyH("LEFT")
+        p.count:SetTextColor(1, 0.82, 0)
+    end
 
     p.status:SetStatusBarTexture(db.texture)
-    p.bg:SetTexture(db.texture)
-    p.bg:SetVertexColor(0.1, 0.1, 0.1, 0.85)
+    -- Flat near-black track (#0B0F14), whatever bar texture is chosen.
+    p.bg:SetTexture("Interface\\Buttons\\WHITE8X8")
+    p.bg:SetVertexColor(0.043, 0.059, 0.078, 0.95)
     local c = p.isHawk and db.hawkColor or db.color
     p.status:SetStatusBarColor(c.r, c.g, c.b)
     if p.isReal or p.isTimer then AnchorSpark(p) end
 
     if db.showBackground then
         p.bg:SetAlpha(1)
-        p.border:SetBackdrop(BAR_BORDER)
-        p.border:SetBackdropBorderColor(0.6, 0.6, 0.6, 1)
+        if p.border.SetBackdrop then
+            p.border:SetBackdrop(BAR_BORDER)
+            p.border:SetBackdropBorderColor(0.66, 0.68, 0.70, 1)
+        end
     else
         p.bg:SetAlpha(0)
         p.border:SetBackdrop(nil)
     end
 
-    p.spark:SetSize(12, h * 2)
+    p.spark:SetSize(14, h * 2)
+    p.spark:SetAlpha(0.9)
 
     self:SetFont(p.name, db.fontSize)
     self:SetFont(p.time, db.fontSize)
@@ -323,6 +412,7 @@ function ns:InitAuraButton(button)
     button:SetSpellName(p.name)
     button:SetDurationText(p.time, {})
     button:SetApplicationCount(p.count, {})
+    ns:WatchCountText(p)
 
     local barOptions = {}
     if Enum and Enum.StatusBarTimerDirection then
@@ -1282,6 +1372,21 @@ function ns:LoadDB()
             t.layoutVersion = LAYOUT_VERSION
         end
     end
+
+    -- 4.8.0 look: move colors to the brighter Forever defaults once, and only
+    -- when they are still exactly the old defaults. Custom colors stay.
+    for _, t in ipairs({ account, char.settings }) do
+        if next(t) ~= nil and (t.styleVersion or 0) < STYLE_VERSION then
+            if IsColor(t.color, OLD_COLOR) then
+                t.color = { r = ns.defaults.color.r, g = ns.defaults.color.g, b = ns.defaults.color.b }
+            end
+            if IsColor(t.hawkColor, OLD_HAWK) then
+                t.hawkColor = { r = ns.defaults.hawkColor.r, g = ns.defaults.hawkColor.g, b = ns.defaults.hawkColor.b }
+            end
+            t.styleVersion = STYLE_VERSION
+        end
+    end
+    account.styleVersion = STYLE_VERSION
     -- A fresh install starts on the new defaults.
     account.layoutVersion = LAYOUT_VERSION
 

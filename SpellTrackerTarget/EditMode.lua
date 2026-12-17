@@ -1,5 +1,5 @@
 -- Spell Tracker Target - Edit Mode support
--- While Blizzard's Edit Mode is open, the window shows a blue box you can drag.
+-- While Blizzard's Edit Mode is open, the window shows a gold-bordered box you can drag.
 -- If the game has no Edit Mode, use "Unlock" in /stt instead.
 
 local ADDON_NAME, ns = ...
@@ -13,12 +13,32 @@ function ns:CreateMover()
     m:EnableMouse(true)
     m:RegisterForDrag("LeftButton")
 
-    m.tex = m:CreateTexture(nil, "OVERLAY")
-    m.tex:SetAllPoints(m)
-    m.tex:SetColorTexture(0.10, 0.50, 1.00, 0.30)
+    -- WoW Forever look: dark charcoal fill with a thin gold border.
+    local box = CreateFrame("Frame", nil, m, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    box:SetAllPoints(m)
+    box:SetFrameLevel(m:GetFrameLevel())
+    if box.SetBackdrop then
+        box:SetBackdrop({
+            bgFile = "Interface\\Buttons\\WHITE8X8",
+            edgeFile = "Interface\\Buttons\\WHITE8X8",
+            edgeSize = 2,
+        })
+        box:SetBackdropColor(0.039, 0.043, 0.055, 0.55)
+        box:SetBackdropBorderColor(0.85, 0.66, 0.18, 1)
+    else
+        m.tex = m:CreateTexture(nil, "BACKGROUND")
+        m.tex:SetAllPoints(m)
+        m.tex:SetColorTexture(0.039, 0.043, 0.055, 0.55)
+    end
+    m.box = box
 
-    m.label = m:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    m.label = m:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     m.label:SetPoint("CENTER", m, "CENTER", 0, 0)
+    m.label:SetFont("Fonts\\FRIZQT__.TTF", 13, "OUTLINE")
+    if not m.label:GetFont() and STANDARD_TEXT_FONT then
+        m.label:SetFont(STANDARD_TEXT_FONT, 13, "OUTLINE")
+    end
+    m.label:SetTextColor(1, 0.82, 0)
     m.label:SetText("Spell Tracker Target")
 
     m:SetScript("OnMouseDown", function(self)
