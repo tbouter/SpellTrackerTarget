@@ -682,13 +682,16 @@ function ns:ResyncHawks()
 end
 
 function ns:OnTotemUpdate(slot)
-    if not self.isHunter or not self.db.trackHawk then return end
+    -- Keep our records current even while "Summon Hawk timers" is off,
+    -- so turning it back on never re-shows a hawk that died meanwhile.
+    if not self.isHunter then return end
     self:UpdateHawkSlot(slot, false)
     self:LayoutHawks()
 end
 
 function ns:OnPlayerCast(spellID)
-    if not self.isHunter or not self.db.trackHawk or not self:IsHawkCast(spellID) then return end
+    -- Record casts while tracking is off too (LayoutHawks still hides the bars).
+    if not self.isHunter or not self:IsHawkCast(spellID) then return end
     local now = GetTime()
     if HasTotemTimers() then
         pendingCasts[#pendingCasts + 1] = now
@@ -1046,14 +1049,29 @@ function ns:FindTargetPlate()
 end
 
 -- The nameplate finishes its layout a moment later; center again then.
+local RECENTER_RETRY_DELAY = 0.2
+local RECENTER_MAX_TRIES = 5
+local ScheduleRetry
+
+-- The nameplate may finish its layout, or spawn, a moment later: check
+-- again shortly, a few times at most, until the plate is attached.
+local function RecenterRetry(tries)
+    -- Retry even if the plate was not found (and not attached) yet.
+    ns:ApplyPosition()
+    local db = ns.db
+    if tries < RECENTER_MAX_TRIES and not ns.attachedPlate and db and db.attachNameplate
+        and db.locked and not ns.editModeActive and ns:IsEnemyTarget() then
+        ScheduleRetry(RECENTER_RETRY_DELAY, function() RecenterRetry(tries + 1) end)
+    else
+        ns.recenterPending = false
+    end
+end
+
 function ns:RecenterSoon()
     if not (C_Timer and C_Timer.After) or self.recenterPending then return end
     self.recenterPending = true
-    C_Timer.After(0.2, function()
-        ns.recenterPending = false
-        -- Retry even if the plate was not found (and not attached) yet.
-        ns:ApplyPosition()
-    end)
+    ScheduleRetry = C_Timer.After
+    ScheduleRetry(RECENTER_RETRY_DELAY, function() RecenterRetry(1) end)
 end
 
 -- The normal spot (used when there is no nameplate).
