@@ -1,0 +1,544 @@
+-- Spell Tracker Target - Options (/stt window and Esc > Options > AddOns)
+
+local ADDON_NAME, ns = ...
+
+local floor = math.floor
+local BACKDROP_TEMPLATE = BackdropTemplateMixin and "BackdropTemplate" or nil
+
+local optionsFrame
+local widgets = {}
+
+local DIALOG_BACKDROP = {
+    bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+    edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+    tile = true, tileSize = 32, edgeSize = 32,
+    insets = { left = 11, right = 12, top = 12, bottom = 11 },
+}
+
+local SLIDER_BACKDROP = {
+    bgFile = "Interface\\Buttons\\UI-SliderBar-Background",
+    edgeFile = "Interface\\Buttons\\UI-SliderBar-Border",
+    tile = true, tileSize = 8, edgeSize = 8,
+    insets = { left = 3, right = 3, top = 6, bottom = 6 },
+}
+
+local function PlayClick()
+    if PlaySound and SOUNDKIT and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON then
+        PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+    end
+end
+
+function ns:RefreshOptions()
+    for i = 1, #widgets do
+        widgets[i]:Refresh()
+    end
+end
+
+---------------------------------------------------------------------------
+-- Widgets
+---------------------------------------------------------------------------
+
+-- Section title with a gold line that runs to the end of its column.
+local function Header(parent, text, x, y, width)
+    local fs = parent:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    fs:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+    fs:SetText(text)
+
+    local line = parent:CreateTexture(nil, "ARTWORK")
+    line:SetColorTexture(1, 0.82, 0, 0.25)
+    line:SetHeight(1)
+    line:SetPoint("LEFT", fs, "RIGHT", 8, 0)
+    line:SetPoint("RIGHT", parent, "TOPLEFT", x + width, y - 7)
+    return fs
+end
+
+local WIDGET_W = 150
+
+local function Slider(parent, label, x, y, minV, maxV, step, key)
+    local s = CreateFrame("Slider", nil, parent, BACKDROP_TEMPLATE)
+    s:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+    s:SetSize(WIDGET_W, 17)
+    s:SetOrientation("HORIZONTAL")
+    s:SetHitRectInsets(0, 0, -6, -6)
+    s:SetBackdrop(SLIDER_BACKDROP)
+    s:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
+    s:SetMinMaxValues(minV, maxV)
+    s:SetValueStep(step)
+    if s.SetObeyStepOnDrag then s:SetObeyStepOnDrag(true) end
+    s:EnableMouseWheel(true)
+
+    s.label = s:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+    s.label:SetPoint("BOTTOMLEFT", s, "TOPLEFT", 0, 3)
+    s.label:SetText(label)
+
+    s.value = s:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    s.value:SetPoint("BOTTOMRIGHT", s, "TOPRIGHT", 0, 3)
+
+    s.low = s:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    s.low:SetPoint("TOPLEFT", s, "BOTTOMLEFT", 2, 2)
+    s.low:SetText(minV)
+
+    s.high = s:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    s.high:SetPoint("TOPRIGHT", s, "BOTTOMRIGHT", -2, 2)
+    s.high:SetText(maxV)
+
+    s:SetScript("OnValueChanged", function(self, v)
+        v = floor(v / step + 0.5) * step
+        self.value:SetText(v)
+        if not self.updating and ns.db[key] ~= v then
+            ns.db[key] = v
+            ns:ApplySettings()
+        end
+    end)
+    s:SetScript("OnMouseWheel", function(self, delta)
+        self:SetValue(self:GetValue() + delta * step)
+    end)
+
+    function s:Refresh()
+        self.updating = true
+        self:SetValue(ns.db[key])
+        self.updating = false
+        self.value:SetText(ns.db[key])
+    end
+
+    widgets[#widgets + 1] = s
+    return s
+end
+
+-- getter: optional function that returns the checked state.
+local function Check(parent, label, x, y, key, onChange, getter)
+    local cb = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
+    cb:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+    cb:SetSize(26, 26)
+    if cb.Text then cb.Text:SetText("") end
+    if cb.text then cb.text:SetText("") end
+
+    cb.label = cb:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    cb.label:SetPoint("LEFT", cb, "RIGHT", 2, 1)
+    cb.label:SetText(label)
+    cb:SetHitRectInsets(0, -(cb.label:GetStringWidth() + 4), 0, 0)
+
+    cb:SetScript("OnClick", function(self)
+        local v = self:GetChecked() and true or false
+        PlayClick()
+        if onChange then
+            onChange(v)
+        else
+            ns.db[key] = v
+            ns:ApplySettings()
+        end
+    end)
+
+    function cb:Refresh()
+        local v
+        if getter then v = getter() else v = ns.db[key] end
+        self:SetChecked(v and true or false)
+    end
+
+    widgets[#widgets + 1] = cb
+    return cb
+end
+
+local function PageButton(parent, dir)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(26, 26)
+    local base = "Interface\\Buttons\\UI-SpellbookIcon-" .. dir .. "Page-"
+    b:SetNormalTexture(base .. "Up")
+    b:SetPushedTexture(base .. "Down")
+    b:SetDisabledTexture(base .. "Disabled")
+    b:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+    return b
+end
+
+-- Arrow picker: < value >. list entries have .name and the value in valueField.
+local function Picker(parent, label, x, y, list, key, valueField, showFont)
+    local holder = CreateFrame("Frame", nil, parent)
+    holder:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+    holder:SetSize(WIDGET_W, 26)
+
+    holder.label = holder:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+    holder.label:SetPoint("BOTTOMLEFT", holder, "TOPLEFT", 0, 1)
+    holder.label:SetText(label)
+
+    holder.prev = PageButton(holder, "Prev")
+    holder.prev:SetPoint("LEFT", holder, "LEFT", 0, 0)
+    holder.next = PageButton(holder, "Next")
+    holder.next:SetPoint("RIGHT", holder, "RIGHT", 0, 0)
+
+    holder.text = holder:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    holder.text:SetPoint("LEFT", holder.prev, "RIGHT", 2, 0)
+    holder.text:SetPoint("RIGHT", holder.next, "LEFT", -2, 0)
+
+    local function Index()
+        for i, e in ipairs(list) do
+            if e[valueField] == ns.db[key] then return i end
+        end
+        return 1
+    end
+
+    local function Step(delta)
+        local i = Index() + delta
+        if i < 1 then i = #list elseif i > #list then i = 1 end
+        ns.db[key] = list[i][valueField]
+        PlayClick()
+        ns:ApplySettings()
+        holder:Refresh()
+    end
+    holder.prev:SetScript("OnClick", function() Step(-1) end)
+    holder.next:SetScript("OnClick", function() Step(1) end)
+
+    function holder:Refresh()
+        local e = list[Index()]
+        self.text:SetFontObject(GameFontHighlight)
+        if showFont then
+            self.text:SetFont(e[valueField], 13, "")
+            if not self.text:GetFont() then
+                self.text:SetFontObject(GameFontHighlight)
+            end
+        end
+        self.text:SetText(e.name)
+    end
+
+    widgets[#widgets + 1] = holder
+    return holder
+end
+
+local function OpenColorPicker(r, g, b, callback)
+    local function OnChange()
+        local nr, ng, nb = ColorPickerFrame:GetColorRGB()
+        callback(nr, ng, nb)
+    end
+    local function OnCancel()
+        callback(r, g, b)
+    end
+
+    if ColorPickerFrame.SetupColorPickerAndShow then
+        ColorPickerFrame:SetupColorPickerAndShow({
+            r = r, g = g, b = b,
+            hasOpacity = false,
+            swatchFunc = OnChange,
+            cancelFunc = OnCancel,
+        })
+    else
+        ColorPickerFrame:Hide()
+        ColorPickerFrame.hasOpacity = false
+        ColorPickerFrame.opacityFunc = nil
+        ColorPickerFrame.previousValues = { r = r, g = g, b = b }
+        ColorPickerFrame.func = OnChange
+        ColorPickerFrame.cancelFunc = OnCancel
+        ColorPickerFrame:SetColorRGB(r, g, b)
+        ShowUIPanel(ColorPickerFrame)
+    end
+end
+
+local function ColorSwatch(parent, label, x, y, key)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+    b:SetSize(22, 22)
+
+    b.border = b:CreateTexture(nil, "BACKGROUND")
+    b.border:SetAllPoints(b)
+    b.border:SetColorTexture(0.8, 0.8, 0.8, 1)
+
+    b.swatch = b:CreateTexture(nil, "ARTWORK")
+    b.swatch:SetPoint("TOPLEFT", b, "TOPLEFT", 2, -2)
+    b.swatch:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -2, 2)
+
+    b.label = b:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    b.label:SetPoint("LEFT", b, "RIGHT", 6, 0)
+    b.label:SetText(label)
+
+    b:SetScript("OnClick", function(self)
+        local c = ns.db[key]
+        OpenColorPicker(c.r, c.g, c.b, function(nr, ng, nb)
+            local cc = ns.db[key]
+            cc.r, cc.g, cc.b = nr, ng, nb
+            ns:ApplySettings()
+            ns:RefreshOptions()
+        end)
+    end)
+
+    function b:Refresh()
+        local c = ns.db[key]
+        self.swatch:SetColorTexture(c.r, c.g, c.b, 1)
+    end
+
+    widgets[#widgets + 1] = b
+    return b
+end
+
+local function PanelButton(parent, text, width)
+    local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+    b:SetSize(width or 92, 22)
+    b:SetText(text)
+    return b
+end
+
+---------------------------------------------------------------------------
+-- Content (shared by the /stt window and the AddOns tab)
+-- Two columns. "wide": side by side (the /stt window). Otherwise the right
+-- column goes under the left one (the narrower AddOns tab).
+---------------------------------------------------------------------------
+
+local SUB = 168          -- distance between the two sub-columns of a column
+local COL_W = 330        -- one column, for header lines
+local RIGHT_X = 352      -- where the right column starts when side by side
+local LEFT_H = 376       -- height of the left column when stacked
+
+-- A scroll frame with Blizzard's classic scroll bar. The bar only shows
+-- when the content does not fit. Returns the scroll frame and content.
+local function MakeScroll(parent, name, left, top, right, bottom)
+    local ok, scroll = pcall(CreateFrame, "ScrollFrame", name, parent, "UIPanelScrollFrameTemplate")
+    if not ok or not scroll then
+        scroll = CreateFrame("ScrollFrame", name, parent)
+        scroll:EnableMouseWheel(true)
+        scroll:SetScript("OnMouseWheel", function(self, delta)
+            local maxScroll = math.max(0, self:GetScrollChild():GetHeight() - self:GetHeight())
+            local value = self:GetVerticalScroll() - delta * 40
+            if value < 0 then value = 0 elseif value > maxScroll then value = maxScroll end
+            self:SetVerticalScroll(value)
+        end)
+    end
+    scroll.scrollBarHideable = true
+    scroll:SetPoint("TOPLEFT", parent, "TOPLEFT", left, top)
+    scroll:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", right, bottom)
+    local content = CreateFrame("Frame", nil, scroll)
+    content:SetSize(1, 1)
+    scroll:SetScrollChild(content)
+    return scroll, content
+end
+
+-- Builds every setting into f. Returns the width and height used.
+local function BuildContent(f, top, closeTarget, wide)
+    local rx, ry = 0, -LEFT_H
+    if wide then rx, ry = RIGHT_X, 0 end
+    local L1, L2 = 22, 22 + SUB
+    local R1, R2 = rx + 22, rx + 22 + SUB
+    local function LY(v) return top + v end
+    local function RY(v) return top + ry + v end
+
+    -- Left column: Bars, Text, Color
+    Header(f, "Bars", L1 - 4, LY(0), COL_W)
+    Slider(f, "Bar length", L1, LY(-38), 100, 400, 5, "barWidth")
+    Slider(f, "Bar height", L2, LY(-38), 10, 40, 1, "barHeight")
+    Slider(f, "Bar spacing", L1, LY(-86), 0, 10, 1, "barSpacing")
+    Slider(f, "Max bars", L2, LY(-86), 1, 20, 1, "maxBars")
+    Picker(f, "Bar texture", L1, LY(-130), ns.TEXTURES, "texture", "path")
+    Picker(f, "Sort", L2, LY(-130), ns.SORTS, "sort", "key")
+    Check(f, "Icon mode", L1 - 4, LY(-170), "iconMode")
+    Slider(f, "Icon size", L2, LY(-178), 16, 48, 1, "iconSize")
+
+    Header(f, "Text", L1 - 4, LY(-214), COL_W)
+    Picker(f, "Font", L1, LY(-248), ns.FONTS, "font", "path", true)
+    Slider(f, "Font size", L2, LY(-252), 8, 24, 1, "fontSize")
+    Check(f, "Outline text", L1 - 4, LY(-280), "outline")
+
+    Header(f, "Color", L1 - 4, LY(-316), COL_W)
+    ColorSwatch(f, "Debuff color", L1, LY(-340), "color")
+    ColorSwatch(f, "Hawk color", L2, LY(-340), "hawkColor")
+
+    -- Right column: Display, Nameplate, Profile
+    Header(f, "Display", R1 - 4, RY(0), COL_W)
+    Check(f, "Only my spells", R1 - 4, RY(-22), "onlyMine")
+    Check(f, "Show spell icons", R1 - 4, RY(-50), "showIcons")
+    Check(f, "Grow upward", R1 - 4, RY(-78), "growUp")
+    Check(f, "Hide tooltip in combat", R1 - 4, RY(-106), "hideTooltipInCombat")
+    Check(f, "Summon Hawk timers", R2 - 4, RY(-22), "trackHawk")
+    Check(f, "Show bar background", R2 - 4, RY(-50), "showBackground")
+    Check(f, "Show only in combat", R2 - 4, RY(-78), "onlyInCombat")
+    Check(f, "Per-character settings", R2 - 4, RY(-106), nil,
+        function(v) ns:SetPerCharacter(v) end,
+        function() return ns:IsPerCharacter() end)
+
+    Header(f, "Nameplate", R1 - 4, RY(-142), COL_W)
+    Check(f, "Show above nameplate", R1 - 4, RY(-164), "attachNameplate")
+    Check(f, "Center on enemy", R2 - 4, RY(-164), "nameplateCenter")
+    Check(f, "Hawks on nameplate", R1 - 4, RY(-192), "hawksOnPlate")
+    Check(f, "Hide Blizzard debuffs", R2 - 4, RY(-192), "hideBlizzardDebuffs")
+    Slider(f, "Size (%)", R1, RY(-242), 40, 150, 5, "nameplateScale")
+    Slider(f, "Height above", R2, RY(-242), 0, 60, 1, "nameplateOffset")
+    Slider(f, "Left / right", R1, RY(-290), -200, 200, 5, "nameplateX")
+    Slider(f, "Max bars here", R2, RY(-290), 1, 20, 1, "nameplateMaxBars")
+
+    Header(f, "Profile", R1 - 4, RY(-328), COL_W)
+    local toAccount = PanelButton(f, "Copy to shared", WIDGET_W)
+    toAccount:SetPoint("TOPLEFT", f, "TOPLEFT", R1, RY(-350))
+    toAccount:SetScript("OnClick", function() ns:CopyToAccount() end)
+    local fromAccount = PanelButton(f, "Copy from shared", WIDGET_W)
+    fromAccount:SetPoint("TOPLEFT", f, "TOPLEFT", R2, RY(-350))
+    fromAccount:SetScript("OnClick", function() ns:CopyFromAccount() end)
+
+    -- Hint and buttons under both columns.
+    local width = wide and (RIGHT_X + COL_W + 10) or (COL_W + 30)
+    local bottom = RY(-388)
+    local hintText = f:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    hintText:SetPoint("TOPLEFT", f, "TOPLEFT", L1, bottom)
+    hintText:SetWidth(width - 2 * L1)
+    hintText:SetJustifyH("LEFT")
+    local hint = {}
+    function hint:Refresh()
+        local move
+        if ns:HasEditMode() then
+            move = "Move the bars: open Edit Mode (Esc > Edit Mode) and drag them, or press Unlock."
+                .. " In Edit Mode, click the bars to open this window."
+        else
+            move = "Move the bars: press Unlock and drag them. Right-click to lock."
+        end
+        hintText:SetText(move .. " Nameplates on (V) needed; no nameplate: normal spot."
+            .. " \"Left / right\" works when \"Center on enemy\" is off. Profile buttons need"
+            .. " Per-character settings. Look changes wait until you leave combat.")
+    end
+    widgets[#widgets + 1] = hint
+
+    local buttonsY = bottom - (wide and 46 or 72)
+    local lockBtn = PanelButton(f, "Unlock")
+    lockBtn:SetPoint("TOPLEFT", f, "TOPLEFT", L1 - 4, buttonsY)
+    lockBtn:SetScript("OnClick", function()
+        ns:SetLocked(not ns.db.locked)
+    end)
+    function lockBtn:Refresh()
+        self:SetText(ns.db.locked and "Unlock" or "Lock")
+    end
+    widgets[#widgets + 1] = lockBtn
+
+    local testBtn = PanelButton(f, "Test bars")
+    testBtn:SetPoint("LEFT", lockBtn, "RIGHT", 8, 0)
+    testBtn:SetScript("OnClick", function()
+        ns:ToggleTest()
+    end)
+    function testBtn:Refresh()
+        self:SetText(ns.testMode and "Stop test" or "Test bars")
+    end
+    widgets[#widgets + 1] = testBtn
+
+    local resetBtn = PanelButton(f, "Reset")
+    resetBtn:SetPoint("LEFT", testBtn, "RIGHT", 8, 0)
+    resetBtn:SetScript("OnClick", function()
+        StaticPopup_Show("SPELLTRACKERTARGET_RESET")
+    end)
+
+    if closeTarget then
+        local closeBtn = PanelButton(f, "Close")
+        closeBtn:SetPoint("LEFT", resetBtn, "RIGHT", 8, 0)
+        closeBtn:SetScript("OnClick", function() closeTarget:Hide() end)
+    end
+
+    return width, -(buttonsY - 22) + 12
+end
+
+---------------------------------------------------------------------------
+-- /stt window: two columns. Never taller than the screen; if it has to be
+-- shorter than its content, the scroll bar shows up.
+---------------------------------------------------------------------------
+
+local WINDOW_TOP, WINDOW_BOTTOM, SCROLL_RIGHT = 30, 14, 30
+
+local function FitToScreen(f)
+    local screen = UIParent:GetHeight()
+    if type(screen) ~= "number" or screen <= 0 then screen = 768 end
+    local want = f.contentHeight + WINDOW_TOP + WINDOW_BOTTOM
+    f:SetHeight(math.max(200, math.min(want, screen - 40)))
+end
+
+local function Build()
+    local f = CreateFrame("Frame", "SpellTrackerTargetOptions", UIParent, BACKDROP_TEMPLATE)
+    f:SetPoint("CENTER", UIParent, "CENTER", 0, 20)
+    f:SetFrameStrata("DIALOG")
+    f:SetToplevel(true)
+    f:SetClampedToScreen(true)
+    f:SetBackdrop(DIALOG_BACKDROP)
+    f:EnableMouse(true)
+    f:SetMovable(true)
+    f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", f.StartMoving)
+    f:SetScript("OnDragStop", f.StopMovingOrSizing)
+    f:Hide()
+
+    -- Gold header like the old Blizzard dialogs
+    f.header = f:CreateTexture(nil, "ARTWORK")
+    f.header:SetTexture("Interface\\DialogFrame\\UI-DialogBox-Header")
+    f.header:SetSize(300, 64)
+    f.header:SetPoint("TOP", f, "TOP", 0, 12)
+
+    f.title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    f.title:SetPoint("TOP", f.header, "TOP", 0, -14)
+    f.title:SetText("Spell Tracker Target")
+
+    f.close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+    f.close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -6)
+
+    local _, content = MakeScroll(f, "SpellTrackerTargetOptionsScroll", 12, -WINDOW_TOP, -SCROLL_RIGHT, WINDOW_BOTTOM)
+    local w, h = BuildContent(content, -10, f, true)
+    content:SetSize(w, h)
+    f.contentHeight = h
+    f:SetWidth(12 + w + SCROLL_RIGHT)
+    FitToScreen(f)
+
+    f:SetScript("OnShow", function(self)
+        FitToScreen(self)
+        ns:RefreshOptions()
+    end)
+
+    tinsert(UISpecialFrames, "SpellTrackerTargetOptions")
+    optionsFrame = f
+end
+
+---------------------------------------------------------------------------
+-- Esc > Options > AddOns tab: one column (the panel is narrower).
+---------------------------------------------------------------------------
+
+function ns:RegisterSettingsPanel()
+    if self.settingsCategory then return end
+    if not (Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory) then return end
+
+    local panel = CreateFrame("Frame")
+    panel:Hide()
+    panel.name = "Spell Tracker Target"
+
+    local _, content = MakeScroll(panel, "SpellTrackerTargetPanelScroll", 0, -4, -28, 4)
+
+    local title = content:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+    title:SetPoint("TOPLEFT", content, "TOPLEFT", 18, -16)
+    title:SetText("Spell Tracker Target")
+
+    local sub = content:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    sub:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -4)
+    sub:SetText("Your debuffs on enemy targets, as draining bars. Also: /stt")
+
+    local w, h = BuildContent(content, -62, nil, false)
+    content:SetSize(w, h)
+    panel:SetScript("OnShow", function() ns:RefreshOptions() end)
+
+    local ok, category = pcall(Settings.RegisterCanvasLayoutCategory, panel, "Spell Tracker Target")
+    if ok and category then
+        pcall(Settings.RegisterAddOnCategory, category)
+        self.settingsCategory = category
+    end
+end
+
+StaticPopupDialogs["SPELLTRACKERTARGET_RESET"] = {
+    text = "Reset all Spell Tracker Target settings?",
+    button1 = YES or "Yes",
+    button2 = NO or "No",
+    OnAccept = function() ns:ResetSettings() end,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    preferredIndex = 3,
+}
+
+-- Show the window (used by a click on the bars in Edit Mode).
+function ns:OpenOptions()
+    if not optionsFrame then Build() end
+    optionsFrame:Show()
+    optionsFrame:Raise()
+end
+
+function ns:ToggleOptions()
+    if not optionsFrame then Build() end
+    if optionsFrame:IsShown() then
+        optionsFrame:Hide()
+    else
+        optionsFrame:Show()
+    end
+end

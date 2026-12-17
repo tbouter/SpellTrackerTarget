@@ -1,0 +1,121 @@
+-- Spell Tracker Target - Edit Mode support
+-- While Blizzard's Edit Mode is open, the window shows a blue box you can drag.
+-- If the game has no Edit Mode, use "Unlock" in /stt instead.
+
+local ADDON_NAME, ns = ...
+
+ns.editModeActive = false
+
+function ns:CreateMover()
+    local f = self.frame
+    local m = CreateFrame("Frame", nil, f)
+    m:SetFrameLevel(f:GetFrameLevel() + 20)
+    m:EnableMouse(true)
+    m:RegisterForDrag("LeftButton")
+
+    m.tex = m:CreateTexture(nil, "OVERLAY")
+    m.tex:SetAllPoints(m)
+    m.tex:SetColorTexture(0.10, 0.50, 1.00, 0.30)
+
+    m.label = m:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    m.label:SetPoint("CENTER", m, "CENTER", 0, 0)
+    m.label:SetText("Spell Tracker Target")
+
+    m:SetScript("OnMouseDown", function(self)
+        self.dragged = false
+    end)
+    m:SetScript("OnDragStart", function(self)
+        self.dragged = true
+        f:StartMoving()
+    end)
+    m:SetScript("OnDragStop", function()
+        f:StopMovingOrSizing()
+        ns:SavePosition()
+    end)
+    m:SetScript("OnMouseUp", function(self, button)
+        if button == "LeftButton" then
+            -- A click (not a drag) in Edit Mode opens the settings.
+            if ns.editModeActive and not self.dragged and ns.OpenOptions then
+                ns:OpenOptions()
+            end
+        elseif button == "RightButton" and not ns.editModeActive then
+            -- Right-click locks again when unlocked by hand.
+            ns:SetLocked(true)
+        end
+        self.dragged = false
+    end)
+    m:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Spell Tracker Target")
+        GameTooltip:AddLine("Drag to move.", 1, 1, 1)
+        if ns.editModeActive then
+            GameTooltip:AddLine("Click to open the settings.", 1, 1, 1)
+        else
+            GameTooltip:AddLine("Right-click to lock.", 1, 1, 1)
+        end
+        GameTooltip:Show()
+    end)
+    m:SetScript("OnLeave", function()
+        GameTooltip:Hide()
+    end)
+
+    m:Hide()
+    self.mover = m
+end
+
+function ns:UpdateMover()
+    if not self.mover then return end
+    local show = self.editModeActive or not self.db.locked
+    if not show and self.mover:IsShown() then
+        -- Stop a drag that is still running.
+        self.frame:StopMovingOrSizing()
+    end
+    -- Cover the sample bars.
+    local m, f, pf = self.mover, self.frame, self.preview
+    m:ClearAllPoints()
+    if self:GrowsUp() then
+        m:SetPoint("TOPLEFT", pf, "TOPLEFT", -2, 2)
+        m:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 2, -2)
+    else
+        m:SetPoint("TOPLEFT", f, "TOPLEFT", -2, 2)
+        m:SetPoint("BOTTOMRIGHT", pf, "BOTTOMRIGHT", 2, -2)
+    end
+    m:SetShown(show)
+end
+
+local function OnEnterEditMode()
+    if ns.editModeActive then return end
+    ns.editModeActive = true
+    ns:UpdateVisibility()
+end
+
+local function OnExitEditMode()
+    if not ns.editModeActive then return end
+    ns.editModeActive = false
+    ns:UpdateVisibility()
+end
+
+local hooked = false
+function ns:SetupEditMode()
+    if hooked or not EditModeManagerFrame then return end
+    hooked = true
+
+    if EventRegistry and EventRegistry.RegisterCallback then
+        EventRegistry:RegisterCallback("EditMode.Enter", OnEnterEditMode, ns)
+        EventRegistry:RegisterCallback("EditMode.Exit", OnExitEditMode, ns)
+    end
+    if EditModeManagerFrame.EnterEditMode then
+        hooksecurefunc(EditModeManagerFrame, "EnterEditMode", OnEnterEditMode)
+    end
+    if EditModeManagerFrame.ExitEditMode then
+        hooksecurefunc(EditModeManagerFrame, "ExitEditMode", OnExitEditMode)
+    end
+
+    if EditModeManagerFrame.IsEditModeActive and EditModeManagerFrame:IsEditModeActive() then
+        OnEnterEditMode()
+    end
+end
+
+function ns:HasEditMode()
+    return EditModeManagerFrame ~= nil
+end
