@@ -597,7 +597,8 @@ end
 
 -- true / false, or nil when the game hides it.
 local function DurationIsZero(d)
-    if d == nil then return true end
+    -- No timer object: unknown, not zero (a hidden slot can give nil).
+    if d == nil then return nil end
     local ok, zero = pcall(d.IsZero, d)
     if ok and not IsSecret(zero) then return zero and true or false end
     return nil
@@ -662,8 +663,7 @@ function ns:UpdateHawkSlot(slot, resync)
             hawkSlots[slot] = now + HAWK_DURATION          -- new hawk, or a refresh
         elseif zero == false then
             hawkSlots[slot] = hawkSlots[slot] or (now + HAWK_DURATION)
-        else
-            hawkSlots[slot] = nil                          -- no cast: the hawk left
+        -- else: duration unreadable and no cast, nothing new to go on: keep what we had.
         end
     end
 end
@@ -1051,7 +1051,8 @@ function ns:RecenterSoon()
     self.recenterPending = true
     C_Timer.After(0.2, function()
         ns.recenterPending = false
-        if ns.attachedPlate then ns:ApplyPosition() end
+        -- Retry even if the plate was not found (and not attached) yet.
+        ns:ApplyPosition()
     end)
 end
 
@@ -1288,7 +1289,8 @@ function ns:SetPerCharacter(on)
     if on and empty then
         -- Start from the current account settings.
         for k, v in pairs(SpellTrackerTargetDB) do
-            if not KEEP_ON_RESET[k] then char.settings[k] = DeepCopy(v) end
+            -- Keep layoutVersion so LoadDB does not treat this as an old profile.
+            if not KEEP_ON_RESET[k] or k == "layoutVersion" then char.settings[k] = DeepCopy(v) end
         end
     end
     char.usePerChar = on
