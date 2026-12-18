@@ -795,6 +795,38 @@ function ns:ClearHawks()
 end
 
 local secondsFormatter
+
+-- A fresh SecondsFormatter spells the unit out ("5 seconds"). Switch the
+-- Summon Hawk timer to the one-letter "s", keep the space and lowercase it,
+-- so it reads "5 s" like the debuff bars and FormatTime.
+-- Native SecondsFormatter (C_StringUtil) uses Enum.SecondsFormatterAbbreviation
+-- (None 0, Truncate 1, OneLetter 2) and Enum.SecondsFormatterIntervalWhitespace
+-- (Preserve 0); the older Lua mixin table SecondsFormatter.Abbreviation is
+-- 1-based (OneLetter 3), so only use it when the Enum is missing.
+local function ConfigureSecondsFormatter(f)
+    local abbrEnum = Enum and Enum.SecondsFormatterAbbreviation
+    local oneLetter
+    if abbrEnum and abbrEnum.OneLetter ~= nil then
+        oneLetter = abbrEnum.OneLetter
+    elseif not abbrEnum and type(SecondsFormatter) == "table" and type(SecondsFormatter.Abbreviation) == "table" then
+        oneLetter = SecondsFormatter.Abbreviation.OneLetter
+    end
+    if oneLetter ~= nil and f.SetDefaultAbbreviation then
+        pcall(f.SetDefaultAbbreviation, f, oneLetter)
+    end
+    if f.SetConvertToLower then
+        pcall(f.SetConvertToLower, f, true)
+    end
+    if f.SetStripIntervalWhitespace then
+        local wsEnum = Enum and Enum.SecondsFormatterIntervalWhitespace
+        if wsEnum and wsEnum.Preserve ~= nil then
+            pcall(f.SetStripIntervalWhitespace, f, wsEnum.Preserve)
+        elseif not wsEnum then
+            pcall(f.SetStripIntervalWhitespace, f, false)
+        end
+    end
+end
+
 local function HawkBar(slot)
     local p = hawkParts[slot]
     if p then return p end
@@ -808,7 +840,11 @@ local function HawkBar(slot)
         if ok and binding then
             binding:SetFontString(p.time)
             if not secondsFormatter and C_StringUtil and C_StringUtil.CreateSecondsFormatter then
-                secondsFormatter = C_StringUtil.CreateSecondsFormatter()
+                local okF, f = pcall(C_StringUtil.CreateSecondsFormatter)
+                if okF and f then
+                    ConfigureSecondsFormatter(f)
+                    secondsFormatter = f
+                end
             end
             if secondsFormatter then binding:SetFormatter(secondsFormatter) end
             p.binding = binding
