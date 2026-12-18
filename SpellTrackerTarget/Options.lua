@@ -146,10 +146,12 @@ local function Check(parent, label, x, y, key, onChange, getter)
     mark:SetPoint("CENTER", cb, "CENTER", 1, 0)
     mark:SetSize(24, 24)
     cb.mark = mark
+    -- Let the game show/hide the gold check itself whenever the checked
+    -- state changes, also when a click toggles it inside the game.
+    if cb.SetCheckedTexture then pcall(cb.SetCheckedTexture, cb, mark) end
     local function UpdateMark(self)
         self.mark:SetShown(self:GetChecked() and true or false)
     end
-    cb:HookScript("OnClick", UpdateMark)
     local setChecked = cb.SetChecked
     cb.SetChecked = function(self, v)
         setChecked(self, v)
@@ -163,6 +165,7 @@ local function Check(parent, label, x, y, key, onChange, getter)
 
     cb:SetScript("OnClick", function(self)
         local v = self:GetChecked() and true or false
+        UpdateMark(self)
         PlayClick()
         if onChange then
             onChange(v)
