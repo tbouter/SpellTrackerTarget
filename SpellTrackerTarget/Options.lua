@@ -8,7 +8,6 @@ local BACKDROP_TEMPLATE = BackdropTemplateMixin and "BackdropTemplate" or nil
 local optionsFrame
 local widgets = {}
 
-local MEDIA = "Interface\\AddOns\\SpellTrackerTarget\\Media\\"
 local SERIF = "Fonts\\FRIZQT__.TTF"
 local WHITE = "Interface\\Buttons\\WHITE8X8"
 
@@ -79,9 +78,13 @@ local function Slider(parent, label, x, y, minV, maxV, step, key)
         s:SetBackdropColor(0.10, 0.10, 0.12, 1)
         s:SetBackdropBorderColor(0.25, 0.26, 0.29, 1)
     end
-    s:SetThumbTexture(MEDIA .. "SliderThumb")
+    -- Silver pill thumb, drawn from the plain white texture.
+    s:SetThumbTexture(WHITE)
     local thumb = s.GetThumbTexture and s:GetThumbTexture()
-    if thumb then thumb:SetSize(10, 18) end
+    if thumb then
+        thumb:SetSize(10, 18)
+        if thumb.SetVertexColor then thumb:SetVertexColor(0.78, 0.79, 0.82, 1) end
+    end
     s:SetMinMaxValues(minV, maxV)
     s:SetValueStep(step)
     if s.SetObeyStepOnDrag then s:SetObeyStepOnDrag(true) end
@@ -549,16 +552,28 @@ local function Build()
     f.title:SetTextColor(1, 0.82, 0)
     f.title:SetText("Spell Tracker Target")
 
-    -- Round crimson close button with a gold rim.
-    local close = CreateFrame("Button", nil, f)
-    close:SetSize(24, 24)
+    -- Crimson close button with a thin gold rim and a gold "X".
+    local close = CreateFrame("Button", nil, f, BACKDROP_TEMPLATE)
+    close:SetSize(22, 22)
     close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -8, -8)
     close:SetFrameLevel(f:GetFrameLevel() + 10)
-    close:SetNormalTexture(MEDIA .. "CloseButton")
-    close:SetPushedTexture(MEDIA .. "CloseButton")
-    close:SetHighlightTexture(MEDIA .. "CloseButton", "ADD")
+    if close.SetBackdrop then
+        close:SetBackdrop(THIN_BACKDROP)
+        close:SetBackdropColor(0.50, 0.06, 0.08, 1)
+        close:SetBackdropBorderColor(0.72, 0.57, 0.22, 1)
+    else
+        local bg = close:CreateTexture(nil, "BACKGROUND")
+        bg:SetAllPoints(close)
+        bg:SetColorTexture(0.50, 0.06, 0.08, 1)
+    end
+    local cx = close:CreateFontString(nil, "OVERLAY")
+    SetFontSafe(cx, 13, "OUTLINE")
+    cx:SetPoint("CENTER", close, "CENTER", 0, 0)
+    cx:SetText("X")
+    cx:SetTextColor(1, 0.82, 0)
+    close:SetHighlightTexture(WHITE, "ADD")
     local ch = close.GetHighlightTexture and close:GetHighlightTexture()
-    if ch and ch.SetAlpha then ch:SetAlpha(0.25) end
+    if ch and ch.SetVertexColor then ch:SetVertexColor(1, 1, 1, 0.15) end
     close:SetScript("OnClick", function() f:Hide() end)
     f.close = close
 

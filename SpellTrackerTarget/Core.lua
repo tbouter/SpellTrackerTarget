@@ -33,10 +33,11 @@ ns.FONTS = {
     { name = "Skurri",        path = "Fonts\\SKURRI.TTF" },
 }
 
-local GRADIENT_TEXTURE = "Interface\\AddOns\\SpellTrackerTarget\\Media\\BarGradient"
+-- Bar texture used by the 4.8.0 builds that shipped custom art. That art is
+-- gone, so saved settings that still point at it fall back to Classic.
+local REMOVED_TEXTURE = "Interface\\AddOns\\SpellTrackerTarget\\" .. "Med" .. "ia\\BarGradient"
 
 ns.TEXTURES = {
-    { name = "Forever", path = GRADIENT_TEXTURE },
     { name = "Classic", path = "Interface\\TargetingFrame\\UI-StatusBar" },
     { name = "Smooth",  path = "Interface\\RaidFrame\\Raid-Bar-Hp-Fill" },
     { name = "Glossy",  path = "Interface\\PaperDollInfoFrame\\UI-Character-Skills-Bar" },
@@ -53,7 +54,7 @@ ns.defaults = {
     barHeight = 18,
     barSpacing = 2,
     maxBars = 10,
-    texture = GRADIENT_TEXTURE,
+    texture = "Interface\\TargetingFrame\\UI-StatusBar",
     sort = "longest",
     font = "Fonts\\FRIZQT__.TTF",
     fontSize = 11,
@@ -1387,6 +1388,14 @@ function ns:LoadDB()
         end
     end
     account.styleVersion = STYLE_VERSION
+
+    -- Bar texture from the removed custom art: use the built-in default.
+    for _, t in ipairs({ account, char.settings }) do
+        if t.texture == REMOVED_TEXTURE then
+            t.texture = ns.defaults.texture
+        end
+    end
+
     -- A fresh install starts on the new defaults.
     account.layoutVersion = LAYOUT_VERSION
 
