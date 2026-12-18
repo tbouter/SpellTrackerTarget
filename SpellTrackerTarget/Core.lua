@@ -155,11 +155,6 @@ end
 ---------------------------------------------------------------------------
 
 local FALLBACK_FONT = "Fonts\\FRIZQT__.TTF"
--- Thin 1 px border (crisp silver/dark edge) instead of the chunky tooltip border.
-local BAR_BORDER = {
-    edgeFile = "Interface\\Buttons\\WHITE8X8",
-    edgeSize = 1,
-}
 local ICON_BORDER = {
     edgeFile = "Interface\\Buttons\\WHITE8X8",
     edgeSize = 1,
@@ -375,16 +370,10 @@ function ns:StyleParts(p)
     p.status:SetStatusBarColor(c.r, c.g, c.b)
     if p.isReal or p.isTimer then AnchorSpark(p) end
 
-    if db.showBackground then
-        p.bg:SetAlpha(1)
-        if p.border.SetBackdrop then
-            p.border:SetBackdrop(BAR_BORDER)
-            p.border:SetBackdropBorderColor(0.66, 0.68, 0.70, 1)
-        end
-    else
-        p.bg:SetAlpha(0)
-        p.border:SetBackdrop(nil)
-    end
+    -- No outline around the bar. The border frame stays only as the spark's
+    -- parent and never gets a backdrop edge.
+    p.bg:SetAlpha(db.showBackground and 1 or 0)
+    if p.border.SetBackdrop then p.border:SetBackdrop(nil) end
 
     p.spark:SetSize(14, h * 2)
     p.spark:SetAlpha(0.9)
