@@ -1,0 +1,9 @@
+package-as: SpellTrackerTarget
+
+move-folders:
+  SpellTrackerTarget/SpellTrackerTarget: SpellTrackerTarget
+
+ignore:
+  - FIXES.md
+  - .github
+  - .gitignore
