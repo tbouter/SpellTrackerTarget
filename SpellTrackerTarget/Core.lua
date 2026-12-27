@@ -1141,7 +1141,7 @@ function ns:UpdateVisibility()
     self:ApplyPosition()
 
     -- Show only in combat (sample bars always show).
-    self.frame:SetShown(preview or not db.onlyInCombat or InCombat())
+    pcall(self.frame.SetShown, self.frame, preview or not db.onlyInCombat or InCombat())
 
     if self.container then
         self.container:SetShown((not preview) and self:IsEnemyTarget())
@@ -1151,9 +1151,9 @@ function ns:UpdateVisibility()
     end
     if preview then
         self:LayoutPreview()
-        self.preview:Show()
+        pcall(self.preview.Show, self.preview)
     else
-        self.preview:Hide()
+        pcall(self.preview.Hide, self.preview)
     end
     self:UpdateMover()
 end
@@ -1253,6 +1253,11 @@ end
 
 function ns:ApplyPosition()
     local f, db = self.frame, self.db
+    if self.holdPosition and InCombat() then
+        -- A drag was interrupted by combat and the spot could not be read.
+        -- Leave the bars where they are; the spot is saved when combat ends.
+        return
+    end
     local plate = self:FindTargetPlate()
     local attached = false
     local oldPoints, oldScale = SavePoints(f), self.frameScale or 1
@@ -1298,15 +1303,29 @@ function ns:ApplyPosition()
     if self.hawkFrame then self:LayoutHawks() end
 end
 
+-- Read where the frame is now. Returns left, top or nil if the game does
+-- not give usable numbers (for example secret values in combat).
+local function ReadPosition(f)
+    if not f then return nil end
+    local okL, left = pcall(f.GetLeft, f)
+    local okT, top = pcall(f.GetTop, f)
+    if not okL or not okT or IsSecret(left) or IsSecret(top) then return nil end
+    if type(left) ~= "number" or type(top) ~= "number" then return nil end
+    return left, top
+end
+
 -- Remember where the frame is now, so a later ApplyPosition does not snap
 -- it back to the last saved spot. Returns true if stored.
 function ns:RememberPosition()
     local f = self.frame
     if not f or self.attachedPlate then return false end
-    local okL, left = pcall(f.GetLeft, f)
-    local okT, top = pcall(f.GetTop, f)
-    if not okL or not okT or IsSecret(left) or IsSecret(top) then return false end
-    if type(left) ~= "number" or type(top) ~= "number" then return false end
+    local left, top = ReadPosition(f)
+    if left == nil then
+        -- Could not read the spot: keep the bars where they are until combat ends.
+        if InCombat() then self.holdPosition = true end
+        return false
+    end
+    self.holdPosition = nil
     self.db.pos = { left = left, top = top }
     return true
 end
@@ -1322,7 +1341,7 @@ function ns:SavePosition()
         return
     end
     if self.attachedPlate then return end
-    local left, top = f:GetLeft(), f:GetTop()
+    local left, top = ReadPosition(f)
     if left and top then
         self.db.pos = { left = left, top = top }
     end
@@ -1689,7 +1708,11 @@ end)
 -- The bars keep their lock state, so they are not moved onto a nameplate now.
 function ns:OnCombatStart()
     if self.moving and self.frame then
-        pcall(self.frame.StopMovingOrSizing, self.frame)
+        if not pcall(self.frame.StopMovingOrSizing, self.frame) then
+            -- Could not stop it now. The drag box is hidden below, and a hidden
+            -- box gets no OnDragStop, so stop it again when combat ends.
+            self.stopMoveAfterCombat = true
+        end
         self.moving = false
         self.pendingPositionSave = true
         self:RememberPosition()
@@ -1702,10 +1725,16 @@ end
 -- Combat ended: save a position that was moved before, bring the drag box
 -- back if the bars are unlocked or Edit Mode is open, unlock the options.
 function ns:OnCombatEnd()
+    if self.stopMoveAfterCombat and self.frame then
+        self.stopMoveAfterCombat = nil
+        pcall(self.frame.StopMovingOrSizing, self.frame)
+    end
+    self.holdPosition = nil
     if self.pendingPositionSave then
         self.pendingPositionSave = false
         self:SavePosition()
     end
+    if self.ApplyPendingColorRevert then self:ApplyPendingColorRevert() end
     self:UpdateVisibility()
     self:UpdateMover()
     if self.UpdateOptionsCombatState then self:UpdateOptionsCombatState() end

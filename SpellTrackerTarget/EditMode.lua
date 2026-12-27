@@ -56,7 +56,9 @@ function ns:CreateMover()
         end
     end)
     m:SetScript("OnDragStop", function()
-        pcall(f.StopMovingOrSizing, f)
+        if not pcall(f.StopMovingOrSizing, f) and ns:CombatLocked() then
+            ns.stopMoveAfterCombat = true
+        end
         ns.moving = false
         ns:SavePosition()
     end)
@@ -98,7 +100,10 @@ function ns:UpdateMover()
     local show = (self.editModeActive or not self.db.locked) and not combat
     if not show and (self.mover:IsShown() or self.moving) then
         -- Stop a drag that is still running.
-        pcall(self.frame.StopMovingOrSizing, self.frame)
+        if not pcall(self.frame.StopMovingOrSizing, self.frame) and self.moving then
+            -- Hidden box: no OnDragStop later, so stop again after combat.
+            self.stopMoveAfterCombat = true
+        end
         if self.moving and combat then
             -- Save where it stopped once combat ends.
             self.pendingPositionSave = true
@@ -108,15 +113,16 @@ function ns:UpdateMover()
     end
     -- Cover the sample bars.
     local m, f, pf = self.mover, self.frame, self.preview
-    m:ClearAllPoints()
+    -- Never throw if the game refuses one of these calls.
+    pcall(m.ClearAllPoints, m)
     if self:GrowsUp() then
-        m:SetPoint("TOPLEFT", pf, "TOPLEFT", -2, 2)
-        m:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 2, -2)
+        pcall(m.SetPoint, m, "TOPLEFT", pf, "TOPLEFT", -2, 2)
+        pcall(m.SetPoint, m, "BOTTOMRIGHT", f, "BOTTOMRIGHT", 2, -2)
     else
-        m:SetPoint("TOPLEFT", f, "TOPLEFT", -2, 2)
-        m:SetPoint("BOTTOMRIGHT", pf, "BOTTOMRIGHT", 2, -2)
+        pcall(m.SetPoint, m, "TOPLEFT", f, "TOPLEFT", -2, 2)
+        pcall(m.SetPoint, m, "BOTTOMRIGHT", pf, "BOTTOMRIGHT", 2, -2)
     end
-    m:SetShown(show)
+    pcall(m.SetShown, m, show)
 end
 
 local function OnEnterEditMode()

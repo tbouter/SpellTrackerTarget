@@ -365,7 +365,7 @@ local function OpenColorPicker(r, g, b, callback)
         callback(nr, ng, nb)
     end
     local function OnCancel()
-        callback(r, g, b)
+        callback(r, g, b, true)
     end
 
     if ColorPickerFrame.SetupColorPickerAndShow then
@@ -407,9 +407,16 @@ local function ColorSwatch(parent, label, x, y, key)
     b:SetScript("OnClick", function(self)
         if CombatLocked() then return end
         local c = ns.db[key]
-        OpenColorPicker(c.r, c.g, c.b, function(nr, ng, nb)
+        OpenColorPicker(c.r, c.g, c.b, function(nr, ng, nb, cancelled)
             -- Combat may have started while the color picker was open.
-            if CombatLocked() then return end
+            if CombatLocked() then
+                if cancelled then
+                    -- Cancel puts back the color from before the picker opened.
+                    -- Do that when combat ends instead of changing it now.
+                    ns.pendingColorRevert = { key = key, r = nr, g = ng, b = nb }
+                end
+                return
+            end
             local cc = ns.db[key]
             cc.r, cc.g, cc.b = nr, ng, nb
             ns:ApplySettings()
@@ -747,6 +754,19 @@ function ns:RegisterSettingsPanel()
         pcall(Settings.RegisterAddOnCategory, category)
         self.settingsCategory = category
     end
+end
+
+-- A color picker Cancel that happened during combat is applied now.
+function ns:ApplyPendingColorRevert()
+    local p = self.pendingColorRevert
+    if not p then return end
+    self.pendingColorRevert = nil
+    if self:CombatLocked() or not self.db then return end
+    local cc = self.db[p.key]
+    if type(cc) ~= "table" then return end
+    cc.r, cc.g, cc.b = p.r, p.g, p.b
+    self:ApplySettings()
+    if self.RefreshOptions then self:RefreshOptions() end
 end
 
 StaticPopupDialogs["SPELLTRACKERTARGET_RESET"] = {
