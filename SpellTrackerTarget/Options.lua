@@ -39,10 +39,70 @@ local function PlayClick()
     end
 end
 
+local function CombatLocked()
+    return ns.CombatLocked ~= nil and ns:CombatLocked()
+end
+
+-- Panels that carry a "disabled in combat" banner: { host, scroll, bottom }.
+local combatHosts = {}
+local BANNER_H = 22
+
+-- Grey out (or restore) one control.
+local function SetControlEnabled(obj, enabled)
+    if not obj then return end
+    if enabled then
+        if obj.Enable then pcall(obj.Enable, obj) end
+        if obj.EnableMouse then pcall(obj.EnableMouse, obj, true) end
+    else
+        if obj.Disable then pcall(obj.Disable, obj) end
+        if obj.EnableMouse then pcall(obj.EnableMouse, obj, false) end
+    end
+    if obj.SetAlpha then obj:SetAlpha(enabled and 1 or 0.45) end
+end
+
+local function MakeCombatBanner(host)
+    local b = CreateFrame("Frame", nil, host, BACKDROP_TEMPLATE)
+    b:SetHeight(BANNER_H)
+    b:SetPoint("BOTTOMLEFT", host, "BOTTOMLEFT", 8, 6)
+    b:SetPoint("BOTTOMRIGHT", host, "BOTTOMRIGHT", -8, 6)
+    b:SetFrameLevel(host:GetFrameLevel() + 20)
+    if b.SetBackdrop then
+        b:SetBackdrop(THIN_BACKDROP)
+        b:SetBackdropColor(0.06, 0.05, 0.03, 0.96)
+        b:SetBackdropBorderColor(0.85, 0.66, 0.18, 1)
+    end
+    b.text = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    b.text:SetPoint("CENTER", b, "CENTER", 0, 0)
+    SetFontSafe(b.text, 12, "")
+    b.text:SetTextColor(1, 0.82, 0)
+    b.text:SetText("Disabled in combat - settings unlock when combat ends.")
+    b:Hide()
+    return b
+end
+
+-- Lock or unlock every setting control and show the banner while in combat.
+function ns:UpdateOptionsCombatState()
+    local locked = CombatLocked()
+    for i = 1, #widgets do
+        local w = widgets[i]
+        if w.SetCombatLocked then w:SetCombatLocked(locked) end
+    end
+    for i = 1, #combatHosts do
+        local h = combatHosts[i]
+        if h.banner then h.banner:SetShown(locked) end
+        if h.scroll then
+            -- Make room for the banner so it never covers the buttons.
+            h.scroll:SetPoint("BOTTOMRIGHT", h.host, "BOTTOMRIGHT",
+                h.right, h.bottom + (locked and (BANNER_H + 4) or 0))
+        end
+    end
+end
+
 function ns:RefreshOptions()
     for i = 1, #widgets do
         widgets[i]:Refresh()
     end
+    ns:UpdateOptionsCombatState()
 end
 
 ---------------------------------------------------------------------------
@@ -108,6 +168,11 @@ local function Slider(parent, label, x, y, minV, maxV, step, key)
 
     s:SetScript("OnValueChanged", function(self, v)
         v = floor(v / step + 0.5) * step
+        if not self.updating and CombatLocked() then
+            -- No changes in combat: put the slider back.
+            self:Refresh()
+            return
+        end
         self.value:SetText(v)
         if not self.updating and ns.db[key] ~= v then
             ns.db[key] = v
@@ -115,8 +180,17 @@ local function Slider(parent, label, x, y, minV, maxV, step, key)
         end
     end)
     s:SetScript("OnMouseWheel", function(self, delta)
+        if CombatLocked() then return end
         self:SetValue(self:GetValue() + delta * step)
     end)
+
+    function s:SetCombatLocked(locked)
+        SetControlEnabled(self, not locked)
+        if self.EnableMouseWheel then self:EnableMouseWheel(not locked) end
+        if self.label.SetTextColor then
+            if locked then self.label:SetTextColor(0.5, 0.5, 0.5) else self.label:SetTextColor(1, 0.82, 0) end
+        end
+    end
 
     function s:Refresh()
         self.updating = true
@@ -167,6 +241,11 @@ local function Check(parent, label, x, y, key, onChange, getter)
     cb:SetHitRectInsets(0, -(cb.label:GetStringWidth() + 4), 0, 0)
 
     cb:SetScript("OnClick", function(self)
+        if CombatLocked() then
+            -- No changes in combat: undo the click.
+            self:Refresh()
+            return
+        end
         local v = self:GetChecked() and true or false
         UpdateMark(self)
         PlayClick()
@@ -182,6 +261,13 @@ local function Check(parent, label, x, y, key, onChange, getter)
         local v
         if getter then v = getter() else v = ns.db[key] end
         self:SetChecked(v and true or false)
+    end
+
+    function cb:SetCombatLocked(locked)
+        SetControlEnabled(self, not locked)
+        if cb.label.SetTextColor then
+            if locked then cb.label:SetTextColor(0.5, 0.5, 0.5) else cb.label:SetTextColor(1, 1, 1) end
+        end
     end
 
     widgets[#widgets + 1] = cb
@@ -239,6 +325,7 @@ local function Picker(parent, label, x, y, list, key, valueField, showFont)
     end
 
     local function Step(delta)
+        if CombatLocked() then return end
         local i = Index() + delta
         if i < 1 then i = #list elseif i > #list then i = 1 end
         ns.db[key] = list[i][valueField]
@@ -260,6 +347,12 @@ local function Picker(parent, label, x, y, list, key, valueField, showFont)
             end
         end
         self.text:SetText(e.name)
+    end
+
+    function holder:SetCombatLocked(locked)
+        SetControlEnabled(self.prev, not locked)
+        SetControlEnabled(self.next, not locked)
+        if self.SetAlpha then self:SetAlpha(locked and 0.6 or 1) end
     end
 
     widgets[#widgets + 1] = holder
@@ -312,8 +405,11 @@ local function ColorSwatch(parent, label, x, y, key)
     b.label:SetText(label)
 
     b:SetScript("OnClick", function(self)
+        if CombatLocked() then return end
         local c = ns.db[key]
         OpenColorPicker(c.r, c.g, c.b, function(nr, ng, nb)
+            -- Combat may have started while the color picker was open.
+            if CombatLocked() then return end
             local cc = ns.db[key]
             cc.r, cc.g, cc.b = nr, ng, nb
             ns:ApplySettings()
@@ -324,6 +420,10 @@ local function ColorSwatch(parent, label, x, y, key)
     function b:Refresh()
         local c = ns.db[key]
         self.swatch:SetColorTexture(c.r, c.g, c.b, 1)
+    end
+
+    function b:SetCombatLocked(locked)
+        SetControlEnabled(self, not locked)
     end
 
     widgets[#widgets + 1] = b
@@ -440,9 +540,13 @@ local function BuildContent(f, top, closeTarget, wide)
     local toAccount = PanelButton(f, "Copy to shared", WIDGET_W)
     toAccount:SetPoint("TOPLEFT", f, "TOPLEFT", R1, RY(-350))
     toAccount:SetScript("OnClick", function() ns:CopyToAccount() end)
+    function toAccount:SetCombatLocked(locked) SetControlEnabled(self, not locked) end
+    widgets[#widgets + 1] = toAccount
     local fromAccount = PanelButton(f, "Copy from shared", WIDGET_W)
     fromAccount:SetPoint("TOPLEFT", f, "TOPLEFT", R2, RY(-350))
     fromAccount:SetScript("OnClick", function() ns:CopyFromAccount() end)
+    function fromAccount:SetCombatLocked(locked) SetControlEnabled(self, not locked) end
+    widgets[#widgets + 1] = fromAccount
 
     -- Hint and buttons under both columns.
     local width = wide and (RIGHT_X + COL_W + 10) or (COL_W + 30)
@@ -475,6 +579,7 @@ local function BuildContent(f, top, closeTarget, wide)
     function lockBtn:Refresh()
         self:SetText(ns.db.locked and "Unlock" or "Lock")
     end
+    function lockBtn:SetCombatLocked(locked) SetControlEnabled(self, not locked) end
     widgets[#widgets + 1] = lockBtn
 
     local testBtn = PanelButton(f, "Test bars")
@@ -485,13 +590,21 @@ local function BuildContent(f, top, closeTarget, wide)
     function testBtn:Refresh()
         self:SetText(ns.testMode and "Stop test" or "Test bars")
     end
+    function testBtn:SetCombatLocked(locked) SetControlEnabled(self, not locked) end
     widgets[#widgets + 1] = testBtn
 
     local resetBtn = PanelButton(f, "Reset")
     resetBtn:SetPoint("LEFT", testBtn, "RIGHT", 8, 0)
     resetBtn:SetScript("OnClick", function()
+        if CombatLocked() then
+            ns:CombatBlocked("Resetting the settings")
+            return
+        end
         StaticPopup_Show("SPELLTRACKERTARGET_RESET")
     end)
+    function resetBtn:Refresh() end
+    function resetBtn:SetCombatLocked(locked) SetControlEnabled(self, not locked) end
+    widgets[#widgets + 1] = resetBtn
 
     if closeTarget then
         local closeBtn = PanelButton(f, "Close")
@@ -577,7 +690,12 @@ local function Build()
     close:SetScript("OnClick", function() f:Hide() end)
     f.close = close
 
-    local _, content = MakeScroll(f, "SpellTrackerTargetOptionsScroll", 12, -WINDOW_TOP, -SCROLL_RIGHT, WINDOW_BOTTOM)
+    local scroll, content = MakeScroll(f, "SpellTrackerTargetOptionsScroll",
+        12, -WINDOW_TOP, -SCROLL_RIGHT, WINDOW_BOTTOM)
+    combatHosts[#combatHosts + 1] = {
+        host = f, scroll = scroll, right = -SCROLL_RIGHT, bottom = WINDOW_BOTTOM,
+        banner = MakeCombatBanner(f),
+    }
     local w, h = BuildContent(content, -10, f, true)
     content:SetSize(w, h)
     f.contentHeight = h
@@ -605,7 +723,11 @@ function ns:RegisterSettingsPanel()
     panel:Hide()
     panel.name = "Spell Tracker Target"
 
-    local _, content = MakeScroll(panel, "SpellTrackerTargetPanelScroll", 0, -4, -28, 4)
+    local scroll, content = MakeScroll(panel, "SpellTrackerTargetPanelScroll", 0, -4, -28, 4)
+    combatHosts[#combatHosts + 1] = {
+        host = panel, scroll = scroll, right = -28, bottom = 4,
+        banner = MakeCombatBanner(panel),
+    }
 
     local title = content:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
     title:SetPoint("TOPLEFT", content, "TOPLEFT", 18, -16)
@@ -618,6 +740,7 @@ function ns:RegisterSettingsPanel()
     local w, h = BuildContent(content, -62, nil, false)
     content:SetSize(w, h)
     panel:SetScript("OnShow", function() ns:RefreshOptions() end)
+    ns:UpdateOptionsCombatState()
 
     local ok, category = pcall(Settings.RegisterCanvasLayoutCategory, panel, "Spell Tracker Target")
     if ok and category then

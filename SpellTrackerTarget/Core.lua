@@ -134,6 +134,23 @@ local function InCombat()
     return (InCombatLockdown and InCombatLockdown()) and true or false
 end
 
+-- Moving the bars and changing settings are blocked in combat: the game can
+-- refuse to move or re-anchor the bars then, which left them broken until /reload.
+function ns:CombatLocked()
+    return InCombat()
+end
+
+local COMBAT_MSG_GAP = 3
+local lastCombatMsg
+
+-- Say that something is disabled in combat, at most once every few seconds.
+function ns:CombatBlocked(what)
+    local now = GetTime and GetTime() or 0
+    if lastCombatMsg and now >= lastCombatMsg and now - lastCombatMsg < COMBAT_MSG_GAP then return end
+    lastCombatMsg = now
+    Print((what or "changing settings") .. " is disabled in combat.")
+end
+
 local function FormatTime(t)
     if t >= 3600 then
         return format("%dh", math.ceil(t / 3600))
@@ -1190,24 +1207,62 @@ function ns:RecenterSoon()
     ScheduleRetry(RECENTER_RETRY_DELAY, function() RecenterRetry(1) end)
 end
 
--- The normal spot (used when there is no nameplate).
-local function SetNormalPoint(frame, pos)
-    frame:ClearAllPoints()
-    if type(pos) == "table" and pos.left and pos.top then
-        frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", pos.left, pos.top)
-    else
-        frame:SetPoint("TOP", UIParent, "CENTER", 0, -120)
+-- Anchors and scale can be refused by the game in combat. Every call below is
+-- wrapped so a refusal never throws, and the anchors a frame had are put back
+-- if the new ones could not be set, so it is never left without an anchor.
+
+local function SavePoints(frame)
+    local pts = {}
+    local ok, n = pcall(frame.GetNumPoints, frame)
+    if not ok or type(n) ~= "number" then return pts end
+    for i = 1, n do
+        local okP, point, rel, relPoint, x, y = pcall(frame.GetPoint, frame, i)
+        if okP and point then
+            pts[#pts + 1] = { point, rel, relPoint, x, y }
+        end
     end
+    return pts
+end
+
+local function RestorePoints(frame, pts)
+    if #pts == 0 then return false end
+    pcall(frame.ClearAllPoints, frame)
+    local all = true
+    for i = 1, #pts do
+        local p = pts[i]
+        if not pcall(frame.SetPoint, frame, p[1], p[2], p[3], p[4], p[5]) then all = false end
+    end
+    return all
+end
+
+-- The normal spot (used when there is no nameplate). Returns true if set.
+local function SetNormalPoint(frame, pos)
+    local old = SavePoints(frame)
+    -- If the old anchors cannot be cleared, do not add a second anchor.
+    if not pcall(frame.ClearAllPoints, frame) then return false end
+    local ok
+    if type(pos) == "table" and pos.left and pos.top then
+        ok = pcall(frame.SetPoint, frame, "TOPLEFT", UIParent, "BOTTOMLEFT", pos.left, pos.top)
+    else
+        ok = pcall(frame.SetPoint, frame, "TOP", UIParent, "CENTER", 0, -120)
+    end
+    if ok then return true end
+    RestorePoints(frame, old)
+    return false
 end
 
 function ns:ApplyPosition()
     local f, db = self.frame, self.db
     local plate = self:FindTargetPlate()
     local attached = false
-    f:ClearAllPoints()
+    local oldPoints, oldScale = SavePoints(f), self.frameScale or 1
+    if not pcall(f.ClearAllPoints, f) then
+        -- The game refused to move the frame: keep it exactly where it is.
+        return
+    end
     if plate then
         local scale = db.nameplateScale / 100
-        f:SetScale(scale)
+        pcall(f.SetScale, f, scale)
         -- The shift was set at 70% size; keep it the same on screen.
         local x = db.nameplateCenter and (NAMEPLATE_CENTER_X * 70 / db.nameplateScale) or db.nameplateX
         if pcall(f.SetPoint, f, "BOTTOM", plate, "TOP", x, db.nameplateOffset) then
@@ -1215,27 +1270,57 @@ function ns:ApplyPosition()
             self.frameScale = scale
             attached = true
         else
-            f:ClearAllPoints()
+            pcall(f.ClearAllPoints, f)
         end
     end
     if not attached then
-        self.attachedPlate = nil
-        self.frameScale = 1
-        f:SetScale(1)
-        SetNormalPoint(f, db.pos)
+        if SetNormalPoint(f, db.pos) then
+            self.attachedPlate = nil
+            self.frameScale = 1
+            pcall(f.SetScale, f, 1)
+        elseif RestorePoints(f, oldPoints) then
+            -- Keep the spot (and scale) it had before.
+            pcall(f.SetScale, f, oldScale)
+        else
+            self.attachedPlate = nil
+            self.frameScale = 1
+            pcall(f.SetScale, f, 1)
+            pcall(f.SetPoint, f, "TOP", UIParent, "CENTER", 0, -120)
+        end
     end
     -- Hawks that stay at the normal spot use this anchor.
     if self.hawkHome then
         local rowW = self:RowSize()
-        self.hawkHome:SetWidth(rowW)
+        pcall(self.hawkHome.SetWidth, self.hawkHome, rowW)
         SetNormalPoint(self.hawkHome, db.pos)
     end
     self:UpdateMaxBars()
     if self.hawkFrame then self:LayoutHawks() end
 end
 
+-- Remember where the frame is now, so a later ApplyPosition does not snap
+-- it back to the last saved spot. Returns true if stored.
+function ns:RememberPosition()
+    local f = self.frame
+    if not f or self.attachedPlate then return false end
+    local okL, left = pcall(f.GetLeft, f)
+    local okT, top = pcall(f.GetTop, f)
+    if not okL or not okT or IsSecret(left) or IsSecret(top) then return false end
+    if type(left) ~= "number" or type(top) ~= "number" then return false end
+    self.db.pos = { left = left, top = top }
+    return true
+end
+
 function ns:SavePosition()
     local f = self.frame
+    if not f then return end
+    if self:CombatLocked() then
+        -- Save when combat ends. Remember the spot now so the bars do not
+        -- snap back to the old position meanwhile.
+        self.pendingPositionSave = true
+        self:RememberPosition()
+        return
+    end
     if self.attachedPlate then return end
     local left, top = f:GetLeft(), f:GetTop()
     if left and top then
@@ -1341,7 +1426,7 @@ end
 function ns:ApplySettings()
     if not self.frame then return end
     local rowW = self:RowSize()
-    self.frame:SetWidth(rowW)
+    pcall(self.frame.SetWidth, self.frame, rowW)
     self:ApplyPosition()
     self:StyleHawkBars()
     self:LayoutHawks()
@@ -1352,18 +1437,30 @@ function ns:ApplySettings()
 end
 
 function ns:SetLocked(locked)
+    if self:CombatLocked() then
+        self:CombatBlocked(locked and "Locking the bars" or "Unlocking the bars")
+        return false
+    end
     self.db.locked = locked and true or false
     self:UpdateVisibility()
     if self.RefreshOptions then self:RefreshOptions() end
 end
 
 function ns:ToggleTest()
+    if self:CombatLocked() then
+        self:CombatBlocked("Test bars")
+        return false
+    end
     self.testMode = not self.testMode
     self:UpdateVisibility()
     if self.RefreshOptions then self:RefreshOptions() end
 end
 
 function ns:ResetSettings()
+    if self:CombatLocked() then
+        self:CombatBlocked("Resetting the settings")
+        return false
+    end
     local db = self.db
     for k in pairs(db) do
         if not KEEP_ON_RESET[k] then db[k] = nil end
@@ -1436,6 +1533,11 @@ function ns:IsPerCharacter()
 end
 
 function ns:SetPerCharacter(on)
+    if self:CombatLocked() then
+        self:CombatBlocked("Changing settings")
+        if self.RefreshOptions then self:RefreshOptions() end
+        return false
+    end
     local char = SpellTrackerTargetCharDB
     on = on and true or false
     if on == (char.usePerChar and true or false) then return end
@@ -1468,6 +1570,10 @@ local function CopyInto(dst, src)
 end
 
 function ns:CopyToAccount()
+    if self:CombatLocked() then
+        self:CombatBlocked("Changing settings")
+        return false
+    end
     if not self:IsPerCharacter() then
         Print("this character already uses the shared settings.")
         return
@@ -1478,6 +1584,10 @@ function ns:CopyToAccount()
 end
 
 function ns:CopyFromAccount()
+    if self:CombatLocked() then
+        self:CombatBlocked("Changing settings")
+        return false
+    end
     if not self:IsPerCharacter() then
         Print("this character already uses the shared settings.")
         return
@@ -1549,12 +1659,12 @@ events:SetScript("OnEvent", function(self, event, arg1, ...)
     elseif event == "UNIT_FACTION" or event == "UNIT_FLAGS" then
         if arg1 == "target" then ns:UpdateVisibility() end
     elseif event == "PLAYER_REGEN_DISABLED" then
-        ns:UpdateVisibility()
+        ns:OnCombatStart()
     elseif event == "PLAYER_REGEN_ENABLED" then
         if ns.pendingStyle then ns:StyleRealBars() end
         if ns.pendingCVar then ns:ApplyBlizzardDebuffs() end
         if ns.isHunter then ns:ResyncHawks() end
-        ns:UpdateVisibility()
+        ns:OnCombatEnd()
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
         local _, spellID = ... -- arg1 is the unit, then castGUID, spellID
         if arg1 == "player" then ns:OnPlayerCast(spellID) end
@@ -1575,6 +1685,32 @@ events:SetScript("OnEvent", function(self, event, arg1, ...)
     end
 end)
 
+-- Combat started: stop a drag that is still running and hide the drag box.
+-- The bars keep their lock state, so they are not moved onto a nameplate now.
+function ns:OnCombatStart()
+    if self.moving and self.frame then
+        pcall(self.frame.StopMovingOrSizing, self.frame)
+        self.moving = false
+        self.pendingPositionSave = true
+        self:RememberPosition()
+    end
+    self:UpdateVisibility()
+    self:UpdateMover()
+    if self.UpdateOptionsCombatState then self:UpdateOptionsCombatState() end
+end
+
+-- Combat ended: save a position that was moved before, bring the drag box
+-- back if the bars are unlocked or Edit Mode is open, unlock the options.
+function ns:OnCombatEnd()
+    if self.pendingPositionSave then
+        self.pendingPositionSave = false
+        self:SavePosition()
+    end
+    self:UpdateVisibility()
+    self:UpdateMover()
+    if self.UpdateOptionsCombatState then self:UpdateOptionsCombatState() end
+end
+
 ---------------------------------------------------------------------------
 -- Slash command
 ---------------------------------------------------------------------------
@@ -1591,8 +1727,9 @@ SlashCmdList["SPELLTRACKERTARGET"] = function(msg)
     elseif msg == "debug" then
         ns:DebugLog()
     elseif msg == "reset" then
-        ns:ResetSettings()
-        Print("settings reset.")
+        if ns:ResetSettings() ~= false then
+            Print("settings reset.")
+        end
     else
         ns:ToggleOptions()
     end

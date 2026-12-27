@@ -46,10 +46,18 @@ function ns:CreateMover()
     end)
     m:SetScript("OnDragStart", function(self)
         self.dragged = true
-        f:StartMoving()
+        if ns:CombatLocked() then
+            -- Moving is blocked in combat.
+            ns:CombatBlocked("Moving the bars")
+            return
+        end
+        if pcall(f.StartMoving, f) then
+            ns.moving = true
+        end
     end)
     m:SetScript("OnDragStop", function()
-        f:StopMovingOrSizing()
+        pcall(f.StopMovingOrSizing, f)
+        ns.moving = false
         ns:SavePosition()
     end)
     m:SetScript("OnMouseUp", function(self, button)
@@ -85,10 +93,18 @@ end
 
 function ns:UpdateMover()
     if not self.mover then return end
-    local show = self.editModeActive or not self.db.locked
-    if not show and self.mover:IsShown() then
+    -- In combat the drag box is hidden, so the bars cannot be moved.
+    local combat = self:CombatLocked()
+    local show = (self.editModeActive or not self.db.locked) and not combat
+    if not show and (self.mover:IsShown() or self.moving) then
         -- Stop a drag that is still running.
-        self.frame:StopMovingOrSizing()
+        pcall(self.frame.StopMovingOrSizing, self.frame)
+        if self.moving and combat then
+            -- Save where it stopped once combat ends.
+            self.pendingPositionSave = true
+            self:RememberPosition()
+        end
+        self.moving = false
     end
     -- Cover the sample bars.
     local m, f, pf = self.mover, self.frame, self.preview
