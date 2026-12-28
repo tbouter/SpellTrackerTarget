@@ -15,6 +15,7 @@ jobs:
     env:
       CF_API_KEY: ${{ secrets.CF_API_KEY }}
       GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
+      skip_invalid: true
     steps:
       - name: Clone project
         uses: actions/checkout@v4
@@ -23,3 +24,5 @@ jobs:
 
       - name: Package and release
         uses: BigWigsMods/packager@v2
+        with:
+          args: -n ':Spell Target Tracker {project-version}'
