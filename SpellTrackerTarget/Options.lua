@@ -100,7 +100,8 @@ end
 
 function ns:RefreshOptions()
     for i = 1, #widgets do
-        widgets[i]:Refresh()
+        local w = widgets[i]
+        if w.Refresh then w:Refresh() end
     end
     ns:UpdateOptionsCombatState()
 end
@@ -547,11 +548,13 @@ local function BuildContent(f, top, closeTarget, wide)
     local toAccount = PanelButton(f, "Copy to shared", WIDGET_W)
     toAccount:SetPoint("TOPLEFT", f, "TOPLEFT", R1, RY(-350))
     toAccount:SetScript("OnClick", function() ns:CopyToAccount() end)
+    function toAccount:Refresh() end
     function toAccount:SetCombatLocked(locked) SetControlEnabled(self, not locked) end
     widgets[#widgets + 1] = toAccount
     local fromAccount = PanelButton(f, "Copy from shared", WIDGET_W)
     fromAccount:SetPoint("TOPLEFT", f, "TOPLEFT", R2, RY(-350))
     fromAccount:SetScript("OnClick", function() ns:CopyFromAccount() end)
+    function fromAccount:Refresh() end
     function fromAccount:SetCombatLocked(locked) SetControlEnabled(self, not locked) end
     widgets[#widgets + 1] = fromAccount
 
