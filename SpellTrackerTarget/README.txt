@@ -1,4 +1,4 @@
-Spell Tracker Target  (version 4.8.0, for WoW Forever, interface 16001)
+Spell Tracker Target  (version 4.8.1, for WoW Forever, interface 16001)
 ====================
 
 Shows the debuffs you put on an enemy target as bars that drain over time.
