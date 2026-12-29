@@ -1,0 +1,50 @@
+name: Release new version
+
+# Pushing a new "## Version:" to main creates the version tag and starts release.yml on it,
+# which uploads to CurseForge and creates the GitHub release.
+# Any other push, or a version that already has a tag, does nothing.
+on:
+  push:
+    branches: [main]
+    paths:
+      - SpellTrackerTarget/SpellTrackerTarget.toc
+
+permissions:
+  contents: write # create the tag
+  actions: write # start release.yml
+
+concurrency:
+  group: release-on-version
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Release if the version is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TOC: SpellTrackerTarget/SpellTrackerTarget.toc
+        run: |
+          set -euo pipefail
+          VERSION="$(tr -d '\r' < "$TOC" | sed -n 's/^## Version:[[:space:]]*//p')"
+          if ! [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
+            echo "::error::Unexpected version '$VERSION' in $TOC."
+            exit 1
+          fi
+          TAG="v$VERSION"
+          # A tag on this same commit means an earlier attempt of this run stopped halfway: carry on.
+          TAG_SHA="$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")"
+          if [ -n "$TAG_SHA" ] && [ "$TAG_SHA" != "$GITHUB_SHA" ]; then
+            echo "$TAG is already released. Nothing to do." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ -z "$TAG_SHA" ]; then
+            gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --silent
+          fi
+          # Tags made with the built-in token don't trigger release.yml, so start it on the tag here.
+          gh workflow run release.yml --ref "$TAG"
+          echo "Tagged $TAG and started the CurseForge upload." | tee -a "$GITHUB_STEP_SUMMARY"
