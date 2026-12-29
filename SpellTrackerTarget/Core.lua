@@ -130,8 +130,10 @@ local function Print(...)
 end
 ns.Print = Print
 
+-- PLAYER_REGEN_DISABLED fires just before InCombatLockdown() turns true, so the
+-- combat events also keep ns.inCombat.
 local function InCombat()
-    return (InCombatLockdown and InCombatLockdown()) and true or false
+    return (ns.inCombat or (InCombatLockdown and InCombatLockdown())) and true or false
 end
 
 -- Moving the bars and changing settings are blocked in combat: the game can
@@ -1006,7 +1008,9 @@ local previewParts = {}
 local previewList = {}
 ns.previewParts = previewParts
 
+-- Never in combat: sample bars must not take the place of the real ones.
 function ns:IsPreview()
+    if InCombat() then return false end
     return (self.testMode or self.editModeActive or not self.db.locked) and true or false
 end
 
@@ -1678,8 +1682,10 @@ events:SetScript("OnEvent", function(self, event, arg1, ...)
     elseif event == "UNIT_FACTION" or event == "UNIT_FLAGS" then
         if arg1 == "target" then ns:UpdateVisibility() end
     elseif event == "PLAYER_REGEN_DISABLED" then
+        ns.inCombat = true
         ns:OnCombatStart()
     elseif event == "PLAYER_REGEN_ENABLED" then
+        ns.inCombat = false
         if ns.pendingStyle then ns:StyleRealBars() end
         if ns.pendingCVar then ns:ApplyBlizzardDebuffs() end
         if ns.isHunter then ns:ResyncHawks() end
