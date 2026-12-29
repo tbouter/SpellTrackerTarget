@@ -12,10 +12,6 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
-    env:
-      CF_API_KEY: ${{ secrets.CF_API_KEY }}
-      GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
-      skip_invalid: true
     steps:
       - name: Clone project
         uses: actions/checkout@v4
@@ -23,6 +19,11 @@ jobs:
           fetch-depth: 0
 
       - name: Package and release
-        uses: BigWigsMods/packager@v2
+        # Pinned to the exact commit of v2 on 2026-12-29: a tag can be moved to other code.
+        uses: BigWigsMods/packager@01e8631a69c69d7654c788d152630d5fed9e3812 # v2
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+          GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
+          skip_invalid: true
         with:
           args: -n ':Spell Target Tracker {project-version}'
