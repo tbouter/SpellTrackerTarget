@@ -1,8 +1,8 @@
-## Interface: 16001
+## Interface: 16001, 16002
 ## Title: Spell Tracker Target
 ## Notes: Your debuffs on enemy targets as bars that drain over time. Works in combat. Type /stt for options.
 ## Author: Spell Tracker Target
-## Version: 4.8.3
+## Version: 4.8.4
 ## X-Curse-Project-ID: 1878994
 ## SavedVariables: SpellTrackerTargetDB
 ## SavedVariablesPerCharacter: SpellTrackerTargetCharDB

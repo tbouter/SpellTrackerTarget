@@ -1,3 +1,2 @@
-## v4.8.3
-- Your real debuff and hawk bars now always show in combat, even if test bars are on or the bars are unlocked. The sample bars come back after the fight.
-- "Show only in combat" now shows the bars as soon as a fight starts.
+## v4.8.4
+- Ready for the upcoming game patch 1.60.2, so the game won't mark the addon as out of date when the patch arrives. Nothing else changes.
